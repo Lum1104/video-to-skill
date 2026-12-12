@@ -12,7 +12,7 @@ This document covers installation, the internal CLI, provider configuration, tes
 
 The Windows launcher waits for its private runtime and propagates its output and exit status. CI runs the complete test suite on Linux and Windows with Python 3.11, 3.12, and 3.13.
 
-Remote caption acquisition selects one track. An explicit `--language` selects a matching language; automatic selection prefers a suitable manually authored track or the original automatic-caption track. Duplicate translated tracks are not downloaded alongside the selected track. Failures downloading the selected track remain visible.
+Remote caption acquisition selects one track. An explicit `--language` selects a matching language. If captions exist but the requested language is unavailable, acquisition stops with an error listing the available languages. Sources without captions retain the media/ASR path. Automatic selection prefers a suitable manually authored track or the original automatic-caption track. Duplicate translated tracks are not downloaded alongside the selected track. Failures downloading the selected track remain visible.
 
 On macOS, install the required system media programs with:
 

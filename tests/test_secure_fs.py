@@ -5,6 +5,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from windows_acl import (
+    assert_everyone_can_read,
+    assert_private_windows_file,
+    grant_everyone_access,
+)
 
 from video_to_skill import secure_fs
 from video_to_skill.config import Settings
@@ -78,3 +83,35 @@ def test_windows_workspace_rejects_alternate_data_streams(tmp_path: Path) -> Non
     with pytest.raises(ProcessingError, match="unsafe"):
         workspace.write_file_bytes(path.with_name("state:hidden"), b"hidden")
     assert path.read_bytes() == b"unchanged"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native access control")
+@pytest.mark.parametrize("mode", [0o600, 0o400])
+def test_windows_file_is_private_before_writing(tmp_path: Path, mode: int) -> None:
+    directory = tmp_path / "shared"
+    directory.mkdir()
+    grant_everyone_access(directory, inherit=True)
+    inherited = directory / "inherited"
+    inherited.write_bytes(b"public")
+    assert_everyone_can_read(inherited)
+    parent = secure_fs.open_directory(directory)
+    path = directory / "private"
+    flags = os.O_RDWR if mode & 0o200 else os.O_RDONLY
+    try:
+        descriptor = secure_fs.open_file(
+            path.name, flags | os.O_CREAT | os.O_EXCL, mode, dir_fd=parent
+        )
+        try:
+            assert_private_windows_file(path, writable=bool(mode & 0o200))
+            if mode & 0o200:
+                os.write(descriptor, b"private evidence")
+                assert path.read_bytes() == b"private evidence"
+            else:
+                with pytest.raises(PermissionError):
+                    path.write_bytes(b"must be denied")
+        finally:
+            os.close(descriptor)
+        secure_fs.chmod(path.name, 0o600, dir_fd=parent)
+        assert_private_windows_file(path)
+    finally:
+        secure_fs.close_directory(parent)

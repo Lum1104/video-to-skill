@@ -20,6 +20,7 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy
+      - run: mypy --platform win32
       - run: agentskills validate "$GITHUB_WORKSPACE"
 
   test:

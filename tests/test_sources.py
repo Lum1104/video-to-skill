@@ -8,6 +8,7 @@ import pytest
 
 from video_to_skill import sources as source_module
 from video_to_skill.config import Settings
+from video_to_skill.errors import SourceError
 from video_to_skill.models import InspectionEntryStatus, SourceKind
 from video_to_skill.sources import (
     BilibiliSourceAdapter,
@@ -244,6 +245,38 @@ def test_auto_caption_selection_preserves_non_english_original() -> None:
         fallback_locator="https://youtu.be/captions",
     )
     assert YouTubeSourceAdapter()._preferred_caption_languages(source, "auto") == ["ja-orig"]
+
+
+@pytest.mark.parametrize("caption_kind", ["subtitles", "automatic_captions"])
+@pytest.mark.parametrize("need_media", [False, True])
+def test_unavailable_caption_language_stops_materialization(
+    tmp_path: Path, caption_kind: str, need_media: bool
+) -> None:
+    source = source_module._source_from_ytdlp(
+        {"id": "captions", "language": "en", caption_kind: {"en": [{"ext": "vtt"}]}},
+        platform=source_module.SourcePlatform.YOUTUBE,
+        fallback_locator="https://youtu.be/captions",
+    )
+    adapter = YouTubeSourceAdapter()
+    message = r"Requested caption language 'fr' is unavailable.*Available caption languages: en"
+    with pytest.raises(SourceError, match=message):
+        adapter._preferred_caption_languages(source, "fr")
+    with pytest.raises(SourceError, match=message):
+        adapter.materialize(
+            source,
+            tmp_path / "download",
+            Settings(language="fr", yt_dlp=sys.executable),
+            need_media=need_media,
+        )
+
+
+def test_source_without_captions_keeps_asr_language_path() -> None:
+    source = source_module._source_from_ytdlp(
+        {"id": "captions", "language": "fr"},
+        platform=source_module.SourcePlatform.YOUTUBE,
+        fallback_locator="https://youtu.be/captions",
+    )
+    assert YouTubeSourceAdapter()._preferred_caption_languages(source, "fr") == []
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg unavailable")

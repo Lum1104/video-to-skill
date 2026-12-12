@@ -14,6 +14,11 @@ from pathlib import Path
 import pytest
 from test_author import _analyzed_workspace
 from typer.testing import CliRunner
+from windows_acl import (
+    assert_everyone_can_read,
+    assert_private_windows_file,
+    grant_everyone_access,
+)
 
 from video_to_skill.cli import app
 from video_to_skill.config import Settings
@@ -299,6 +304,32 @@ def test_compact_bundle_contains_canonical_analysis_and_review_derivatives(tmp_p
         assert "analysis/capability-evidence.json" in names
         assert "analysis/semantic-coverage.json" in names
         assert "visuals/selected.json" in names
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native archive permissions")
+@pytest.mark.parametrize("mode", ["compact", "archival"])
+def test_windows_bundle_restricts_new_and_reused_output(tmp_path: Path, mode: str) -> None:
+    workspace = _workspace(tmp_path)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    grant_everyone_access(shared, inherit=True)
+    output = shared / f"{mode}.v2sbundle"
+    first = export_evidence_bundle(
+        workspace, output, mode=mode, confirm_private_archival=mode == "archival"
+    )
+    assert_private_windows_file(output)
+    original = output.read_bytes()
+    grant_everyone_access(output)
+    assert_everyone_can_read(output)
+
+    repeated = export_evidence_bundle(
+        workspace, output, mode=mode, confirm_private_archival=mode == "archival"
+    )
+
+    assert repeated.existing_identical
+    assert repeated.bundle_id == first.bundle_id
+    assert output.read_bytes() == original
+    assert_private_windows_file(output)
 
 
 def test_archival_bundle_requires_confirmation_is_private_and_excludes_secrets(

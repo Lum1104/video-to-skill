@@ -5,7 +5,7 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 
 @dataclass(frozen=True)
@@ -46,7 +46,70 @@ def _windows_api() -> Any:
     return kernel
 
 
-def _windows_open(path: Path, *, access: int, creation: int, directory: bool) -> int:
+def _windows_private_descriptor(mode: int) -> Any:
+    if sys.platform != "win32":
+        raise NotImplementedError("Windows permissions require Windows")
+    import ntsecuritycon
+    import win32api
+    import win32con
+    import win32security
+
+    if mode & ~0o700:
+        raise ValueError("Windows secure files require owner-only permissions")
+    token: Any = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+    try:
+        owner = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+    finally:
+        token.Close()
+    permissions = (
+        win32con.DELETE
+        | win32con.READ_CONTROL
+        | win32con.WRITE_DAC
+        | win32con.WRITE_OWNER
+        | ntsecuritycon.FILE_WRITE_ATTRIBUTES
+    )
+    for bit, rights in (
+        (0o400, ntsecuritycon.FILE_GENERIC_READ),
+        (0o200, ntsecuritycon.FILE_GENERIC_WRITE),
+        (0o100, ntsecuritycon.FILE_GENERIC_EXECUTE),
+    ):
+        if mode & bit:
+            permissions |= rights
+    acl = win32security.ACL()
+    acl.AddAccessAllowedAce(win32security.ACL_REVISION, permissions, owner)
+    descriptor = win32security.SECURITY_DESCRIPTOR()
+    descriptor.SetSecurityDescriptorOwner(owner, False)
+    descriptor.SetSecurityDescriptorDacl(True, acl, False)
+    descriptor.SetSecurityDescriptorControl(
+        win32security.SE_DACL_PROTECTED, win32security.SE_DACL_PROTECTED
+    )
+    return descriptor
+
+
+def _verify_windows_permissions(handle: int, expected: Any) -> None:
+    if sys.platform != "win32":
+        raise NotImplementedError("Windows permissions require Windows")
+    import win32security
+
+    actual = win32security.GetSecurityInfo(
+        handle,
+        win32security.SE_FILE_OBJECT,
+        win32security.OWNER_SECURITY_INFORMATION | win32security.DACL_SECURITY_INFORMATION,
+    )
+    acl = actual.GetSecurityDescriptorDacl()
+    if (
+        not actual.GetSecurityDescriptorControl()[0] & win32security.SE_DACL_PROTECTED
+        or actual.GetSecurityDescriptorOwner() != expected.GetSecurityDescriptorOwner()
+        or acl is None
+        or acl.GetAceCount() != 1
+        or acl.GetAce(0) != expected.GetSecurityDescriptorDacl().GetAce(0)
+    ):
+        raise OSError(errno.EACCES, "Filesystem did not enforce owner-only Windows permissions")
+
+
+def _windows_open(
+    path: Path, *, access: int, creation: int, directory: bool, mode: int | None = None
+) -> int:
     if sys.platform != "win32":
         raise NotImplementedError("Windows handles require Windows")
     import ctypes
@@ -56,7 +119,36 @@ def _windows_open(path: Path, *, access: int, creation: int, directory: bool) ->
     # OPEN_REPARSE_POINT 禁止跟随链接。目录不共享 DELETE 以保持父目录链稳定。
     flags = 0x00200000 | 0x02000000
     sharing = 0x1 | 0x2 | (0 if directory else 0x4)
-    handle = kernel.CreateFileW(str(path), access, sharing, None, creation, flags, None)
+    security = None
+    descriptor = None
+    if mode is not None:
+
+        class SecurityAttributes(ctypes.Structure):
+            _fields_ = [
+                ("length", wintypes.DWORD),
+                ("descriptor", ctypes.c_void_p),
+                ("inherit", wintypes.BOOL),
+            ]
+
+        # 创建时设置受保护的 DACL。保证写入内容前已经禁止权限继承。
+        descriptor = _windows_private_descriptor(mode)
+        descriptor_bytes = ctypes.create_string_buffer(bytes(descriptor))
+        security = SecurityAttributes(
+            ctypes.sizeof(SecurityAttributes),
+            ctypes.cast(descriptor_bytes, ctypes.c_void_p),
+            False,
+        )
+        if not mode & 0o200:
+            flags |= 0x1
+    handle = kernel.CreateFileW(
+        str(path),
+        access,
+        sharing,
+        ctypes.byref(security) if security is not None else None,
+        creation,
+        flags,
+        None,
+    )
     if handle == ctypes.c_void_p(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     transferred = False
@@ -73,6 +165,8 @@ def _windows_open(path: Path, *, access: int, creation: int, directory: bool) ->
             raise OSError(
                 errno.ENOTDIR if directory else errno.EISDIR, "Unexpected file type", str(path)
             )
+        if descriptor is not None:
+            _verify_windows_permissions(handle, descriptor)
         transferred = True
         return int(handle)
     finally:
@@ -146,6 +240,7 @@ def open_file(path: str | Path, flags: int, mode: int = 0o600, *, dir_fd: Direct
         access=access,
         creation=1 if flags & os.O_CREAT else 3,
         directory=False,
+        mode=mode if flags & os.O_CREAT else None,
     )
     transferred = False
     try:
@@ -222,6 +317,8 @@ def chmod(path: str, mode: int, *, dir_fd: Directory, follow_symlinks: bool = Fa
         import ctypes
         from ctypes import wintypes
 
+        import win32security
+
         class FileBasicInfo(ctypes.Structure):
             _fields_ = [
                 ("creation", ctypes.c_longlong),
@@ -239,8 +336,21 @@ def chmod(path: str, mode: int, *, dir_fd: Directory, follow_symlinks: bool = Fa
             wintypes.DWORD,
         ]
         kernel.SetFileInformationByHandle.restype = wintypes.BOOL
-        handle = _windows_open(_child(dir_fd, path), access=0x100, creation=3, directory=False)
+        handle = _windows_open(_child(dir_fd, path), access=0xE0100, creation=3, directory=False)
         try:
+            descriptor = _windows_private_descriptor(mode)
+            win32security.SetSecurityInfo(
+                handle,
+                win32security.SE_FILE_OBJECT,
+                win32security.OWNER_SECURITY_INFORMATION
+                | win32security.DACL_SECURITY_INFORMATION
+                | win32security.PROTECTED_DACL_SECURITY_INFORMATION,
+                descriptor.GetSecurityDescriptorOwner(),
+                cast(Any, None),  # pywin32 允许省略 group。
+                descriptor.GetSecurityDescriptorDacl(),
+                cast(Any, None),  # pywin32 允许省略 SACL。
+            )
+            _verify_windows_permissions(handle, descriptor)
             attributes = (wintypes.DWORD * 2)()
             if not kernel.GetFileInformationByHandleEx(
                 handle, 9, attributes, ctypes.sizeof(attributes)

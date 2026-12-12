@@ -655,6 +655,11 @@ class YtDlpSourceAdapter(SourceAdapter):
                     ),
                 )
                 return [selected.language]
+            languages = ", ".join(sorted({track.language for track in available}))
+            raise SourceError(
+                f"Requested caption language {requested!r} is unavailable for {source.id}. "
+                f"Available caption languages: {languages}"
+            )
 
         # 自动选择一份字幕并保留原始语言。避免请求重复的自动翻译轨道。
         original = [track for track in available if track.language.lower().endswith("-orig")]
