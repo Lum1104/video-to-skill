@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from test_author import _analyzed_workspace, _author_result, _curriculum_result
-from test_review import _review_result
+from test_review import _publish_legacy_uncompilable_course, _review_result
 
 from video_to_skill.config import Settings
 from video_to_skill.coordinator import advance_run, submit_workspace_result
@@ -29,7 +30,11 @@ def _resume(workspace: Workspace, settings: Settings):
     )
 
 
-def test_multi_skill_parallel_pipeline_builds_and_installs_pack(tmp_path: Path) -> None:
+@pytest.mark.parametrize("legacy_failure", [False, True])
+def test_multi_skill_parallel_pipeline_builds_and_installs_pack(
+    tmp_path: Path,
+    legacy_failure: bool,
+) -> None:
     workspace, _analyze_task = _analyzed_workspace(tmp_path)
     settings = Settings(cache_root=tmp_path)
     pack_output = tmp_path / "generated"
@@ -159,6 +164,28 @@ def test_multi_skill_parallel_pipeline_builds_and_installs_pack(tmp_path: Path) 
         result_path = action.task_path / "output" / "result.json"
         atomic_write_json(result_path, author_res)
         submit_workspace_result(workspace, task.id, result_path)
+        if legacy_failure and skill_id == "conviction-calibration":
+            _publish_legacy_uncompilable_course(skill_view, skill_view.get_work_item(task.id))
+
+    if legacy_failure:
+        mixed = _resume(workspace, settings)
+        assert sorted(action.role for action in mixed.actions) == ["author", "review"]
+        repair_action = next(action for action in mixed.actions if action.role == "author")
+        scope_id = workspace.task_edition_id(repair_action.task_id)
+        assert scope_id is not None
+        skill_view = workspace.for_edition(scope_id)
+        repair = skill_view.get_work_item(repair_action.task_id)
+        assert repair.scope["skill_id"] == "conviction-calibration"
+        assert repair.scope["kind"] == "course-authoring-repair"
+        lease = json.loads((repair_action.task_path / "lease.json").read_text(encoding="utf-8"))
+        draft = repair_action.task_path / "output" / "course.md"
+        draft.write_text("# Conviction calibration\n", encoding="utf-8")
+        result = _author_result(repair, str(lease["lease_token"]), draft).model_copy(
+            update={"name": "conviction-calibration"},
+        )
+        result_path = draft.with_name("result.json")
+        atomic_write_json(result_path, result)
+        submit_workspace_result(workspace, repair.id, result_path)
 
     # 5. Parallel lightweight review: 1 Review per skill, both in ONE envelope!
     review_env = _resume(workspace, settings)

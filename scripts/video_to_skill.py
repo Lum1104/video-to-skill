@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-"""Run video-to-skill from a checkout or an installed generator bundle."""
-
 from __future__ import annotations
 
 import hashlib
@@ -482,10 +479,13 @@ def _bootstrap_checkout() -> None:
     path_entries = current_path.split(os.pathsep) if current_path else []
     if runtime_scripts not in path_entries:
         os.environ["PATH"] = os.pathsep.join([runtime_scripts, *path_entries])
-    os.execv(
-        str(runtime_python),
-        [str(runtime_python), str(ENGINE_PATH), *sys.argv[1:]],
-    )
+    _launch_runtime([str(runtime_python), str(ENGINE_PATH), *sys.argv[1:]])
+
+
+def _launch_runtime(command: list[str]) -> None:
+    if _running_on_windows():
+        raise SystemExit(subprocess.run(command, check=False).returncode)
+    os.execv(command[0], command)
 
 
 def _capability_ready(runtime_python: Path, capability: Capability) -> bool:

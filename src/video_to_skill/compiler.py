@@ -1,5 +1,3 @@
-"""Deterministically compile, render, validate, and install canonical workspace state."""
-
 from __future__ import annotations
 
 import json
@@ -29,19 +27,13 @@ from video_to_skill.curriculum import (
     validate_curriculum_checkpoint_author_binding,
 )
 from video_to_skill.decompose import scoped_skill_candidate
-from video_to_skill.errors import ProcessingError
+from video_to_skill.errors import AuthorCompilationError, ProcessingError
 from video_to_skill.generation import (
     COURSE_SKILL_RENDERER_CONTRACT_VERSION,
-    CapabilityProfile,
-    CorePrinciple,
-    CourseArtifact,
     CourseAsset,
-    CourseCoverageLedger,
-    CourseInteraction,
     CourseSkillBlueprint,
     CourseSkillClaim,
     CourseSkillEditionLineage,
-    CourseSkillSource,
     CurriculumDesign,
     SemanticRelation,
     SemanticUnit,
@@ -445,6 +437,40 @@ def portable_build_matches(root: Path, expected_build_id: str) -> bool:
         return False
 
 
+def validate_authored_blueprint(
+    workspace: Workspace,
+    *,
+    course: dict[str, Any],
+    semantic_units: list[SemanticUnit],
+    semantic_relations: list[SemanticRelation],
+    artifacts: list[dict[str, Any]],
+    assets: list[CourseAsset],
+) -> CourseSkillBlueprint:
+    from video_to_skill.editions import public_edition_lineage
+
+    seed = blueprint_seed_from_workspace(workspace)
+    seed_limitations = seed["limitations"]
+    if not isinstance(seed_limitations, list):
+        raise ProcessingError("Workspace blueprint seed has invalid limitations")
+    payload = {
+        **{key: value for key, value in course.items() if key in CourseSkillBlueprint.model_fields},
+        "sources": seed["sources"],
+        "coverage_ledger": seed["coverage_ledger"],
+        "semantic_units": semantic_units,
+        "semantic_relations": semantic_relations,
+        "artifacts": artifacts,
+        "assets": assets,
+        "limitations": list(dict.fromkeys([*seed_limitations, *course.get("limitations", [])])),
+        "edition_lineage": public_edition_lineage(workspace),
+    }
+    try:
+        blueprint = CourseSkillBlueprint.model_validate(payload)
+    except PydanticValidationError as exc:
+        raise AuthorCompilationError(f"Author content cannot compile a Skill: {exc}") from exc
+    validate_blueprint_against_workspace(blueprint, workspace)
+    return blueprint
+
+
 def assemble_workspace_blueprint(workspace: Workspace) -> WorkspaceBlueprintProjection:
     """Assemble the exact would-be portable Skill before independent evaluation."""
 
@@ -523,8 +549,7 @@ def assemble_workspace_blueprint(workspace: Workspace) -> WorkspaceBlueprintProj
         )
     except PydanticValidationError as exc:
         raise ProcessingError(f"Invalid canonical delivery selection: {exc}") from exc
-    seed = blueprint_seed_from_workspace(workspace)
-    rendered_artifacts: list[CourseArtifact] = []
+    rendered_artifacts: list[dict[str, Any]] = []
     artifact_references: list[CompiledArtifactReference] = []
     for artifact in artifacts:
         draft_record = workspace.canonical_record("artifact-draft", artifact.id)
@@ -543,18 +568,10 @@ def assemble_workspace_blueprint(workspace: Workspace) -> WorkspaceBlueprintProj
         except (OSError, UnicodeDecodeError) as exc:
             raise ProcessingError(f"Could not read artifact draft {artifact.id}: {exc}") from exc
         rendered_artifacts.append(
-            CourseArtifact(
-                id=artifact.id,
-                path=artifact.path,
-                title=artifact.title,
-                modes=artifact.modes,
-                disclosure=artifact.disclosure,
-                use_when=artifact.use_when,
-                independent_loading_reason=artifact.independent_loading_reason,
-                semantic_unit_ids=artifact.semantic_unit_ids,
-                topics=artifact.topics,
-                content=content,
-            )
+            {
+                **artifact.model_dump(exclude={"draft_path", "draft_sha256", "affordance_ids"}),
+                "content": content,
+            }
         )
         artifact_references.append(
             CompiledArtifactReference(
@@ -565,52 +582,21 @@ def assemble_workspace_blueprint(workspace: Workspace) -> WorkspaceBlueprintProj
                 affordance_ids=artifact.affordance_ids,
             )
         )
-    raw_seed_limitations = seed["limitations"]
-    if not isinstance(raw_seed_limitations, list) or not all(
-        isinstance(item, str) for item in raw_seed_limitations
-    ):
-        raise ProcessingError("Workspace blueprint seed has invalid limitations")
-    seed_limitations = list(raw_seed_limitations)
-    raw_sources = seed["sources"]
-    if not isinstance(raw_sources, list):
-        raise ProcessingError("Workspace blueprint seed has invalid sources")
-    course_limitations = list(course.get("limitations", []))
-    try:
-        from video_to_skill.editions import public_edition_lineage
-
-        raw_edition_lineage = public_edition_lineage(workspace)
-        blueprint = CourseSkillBlueprint(
-            name=(delivery_selection.name if delivery_selection is not None else course["name"]),
-            title=course["title"],
-            description=course["description"],
-            scope=course["scope"],
-            artifact_language=course["artifact_language"],
-            interaction=CourseInteraction.model_validate(_canonical_json(workspace, "interaction")),
-            capability_profile=CapabilityProfile.model_validate(
-                _canonical_json(workspace, "capability-profile")
-            ),
-            curriculum=curriculum,
-            prerequisites=course.get("prerequisites", []),
-            core_principles=[
-                CorePrinciple.model_validate(item) for item in course.get("core_principles", [])
-            ],
-            semantic_units=semantic_units,
-            semantic_relations=semantic_relations,
-            artifacts=rendered_artifacts,
-            assets=assets,
-            sources=[CourseSkillSource.model_validate(item) for item in raw_sources],
-            coverage_ledger=CourseCoverageLedger.model_validate(seed["coverage_ledger"]),
-            claims=claims,
-            limitations=list(dict.fromkeys([*seed_limitations, *course_limitations])),
-            edition_lineage=(
-                CourseSkillEditionLineage.model_validate(raw_edition_lineage)
-                if raw_edition_lineage is not None
-                else None
-            ),
-        )
-    except (KeyError, TypeError, PydanticValidationError, ValueError) as exc:
-        raise ProcessingError(f"Canonical workspace state cannot compile a Skill: {exc}") from exc
-    validate_blueprint_against_workspace(blueprint, workspace)
+    blueprint = validate_authored_blueprint(
+        workspace,
+        course={
+            **course,
+            "name": delivery_selection.name if delivery_selection is not None else course["name"],
+            "interaction": _canonical_json(workspace, "interaction"),
+            "capability_profile": _canonical_json(workspace, "capability-profile"),
+            "curriculum": curriculum,
+            "claims": claims,
+        },
+        semantic_units=semantic_units,
+        semantic_relations=semantic_relations,
+        artifacts=rendered_artifacts,
+        assets=assets,
+    )
     semantic_record = workspace.canonical_record("semantic-map")
     curriculum_record = workspace.canonical_record("curriculum")
     affordance_record = workspace.canonical_record("instructional-affordances")

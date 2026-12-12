@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -91,7 +92,7 @@ def test_ytdlp_playlist_metadata_is_normalized(monkeypatch: pytest.MonkeyPatch) 
     adapter = YouTubeSourceAdapter()
     inspected = adapter.inspect(
         "https://youtube.com/playlist?list=course",
-        Settings(yt_dlp="python3"),
+        Settings(yt_dlp=sys.executable),
     )
     assert [item.playlist_index for item in inspected] == [1, 2]
     assert all(item.kind == SourceKind.COURSE for item in inspected)
@@ -127,7 +128,7 @@ def test_ytdlp_playlist_inspection_retains_inaccessible_and_malformed_entries(
 
     inspected = YouTubeSourceAdapter().inspect_with_completeness(
         "https://youtube.com/playlist?list=incomplete",
-        Settings(yt_dlp="python3"),
+        Settings(yt_dlp=sys.executable),
     )
 
     assert [item.id for item in inspected.sources] == ["youtube-one"]
@@ -168,7 +169,7 @@ def test_course_limit_is_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(Exception, match="exceeding configured limit"):
         YouTubeSourceAdapter().inspect(
             "https://youtube.com/playlist?list=course",
-            Settings(yt_dlp="python3", max_course_items=1),
+            Settings(yt_dlp=sys.executable, max_course_items=1),
         )
 
 
@@ -192,6 +193,57 @@ def test_cache_identity_ignores_expiring_caption_urls() -> None:
         fallback_locator="https://youtu.be/video",
     )
     assert source_cache_identity(first) == source_cache_identity(second)
+
+
+@pytest.mark.parametrize(
+    ("requested", "manual", "expected"),
+    [
+        ("auto", {}, "en-orig"),
+        ("en-orig", {}, "en-orig"),
+        ("en", {}, "en-orig"),
+        ("EN", {}, "en-orig"),
+        ("fr", {}, "fr"),
+        ("auto", {"en": [{"ext": "vtt"}]}, "en"),
+        ("en", {"en": [{"ext": "vtt"}]}, "en"),
+    ],
+)
+def test_caption_selection_requests_one_track(requested, manual, expected) -> None:
+    from yt_dlp import YoutubeDL
+
+    automatic = {language: [{"ext": "vtt"}] for language in ("en", "fr", "en-orig")}
+    source = source_module._source_from_ytdlp(
+        {"id": "captions", "language": "en", "subtitles": manual, "automatic_captions": automatic},
+        platform=source_module.SourcePlatform.YOUTUBE,
+        fallback_locator="https://youtu.be/captions",
+    )
+    languages = YouTubeSourceAdapter()._preferred_caption_languages(source, requested)
+    assert languages == [expected]
+    with YoutubeDL(
+        {
+            "quiet": True,
+            "writesubtitles": True,
+            "writeautomaticsub": True,
+            "subtitleslangs": languages,
+            "subtitlesformat": "vtt/srt/best",
+        }
+    ) as downloader:
+        selected = downloader.process_subtitles("captions", manual, automatic)
+    assert list(selected) == [expected]
+
+
+def test_auto_caption_selection_preserves_non_english_original() -> None:
+    source = source_module._source_from_ytdlp(
+        {
+            "id": "captions",
+            "automatic_captions": {
+                "en": [{"ext": "vtt"}],
+                "ja-orig": [{"ext": "vtt"}],
+            },
+        },
+        platform=source_module.SourcePlatform.YOUTUBE,
+        fallback_locator="https://youtu.be/captions",
+    )
+    assert YouTubeSourceAdapter()._preferred_caption_languages(source, "auto") == ["ja-orig"]
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg unavailable")

@@ -1,5 +1,3 @@
-"""Independent Review task planning, acceptance, and repair planning."""
-
 from __future__ import annotations
 
 import json
@@ -384,25 +382,33 @@ def plan_author_repair_task(
     workspace: Workspace,
     run: AnalysisRun,
     *,
-    failed_review_task: WorkItem,
+    failed_review_task: WorkItem | None = None,
     prior_author_task: WorkItem,
+    compilation_error: str | None = None,
 ) -> WorkItem:
-    if failed_review_task.role != WorkRole.REVIEW or failed_review_task.state != WorkState.COMPLETE:
-        raise ProcessingError("Author repair requires a completed Review task")
-    review_record = workspace.canonical_record("critic-report")
-    if review_record is None or review_record.producer_task_id != failed_review_task.id:
-        raise ProcessingError("Author repair requires the failed canonical critic report")
-    try:
-        critic_path = workspace.root / review_record.path
-        if hash_file(critic_path) != review_record.digest:
-            raise ProcessingError("Author repair critic report failed its digest check")
-        report = CriticReport.model_validate_json(critic_path.read_text(encoding="utf-8"))
-    except (OSError, PydanticValidationError) as exc:
-        if isinstance(exc, ProcessingError):
-            raise
-        raise ProcessingError(f"Invalid canonical critic report: {exc}") from exc
-    if report.verdict != "fail":
-        raise ProcessingError("Passing reviews do not create Author repair tasks")
+    if (failed_review_task is None) == (compilation_error is None):
+        raise ProcessingError("Author repair requires exactly one review or compilation failure")
+    review_record = None
+    if failed_review_task is not None:
+        if (
+            failed_review_task.role != WorkRole.REVIEW
+            or failed_review_task.state != WorkState.COMPLETE
+        ):
+            raise ProcessingError("Author repair requires a completed Review task")
+        review_record = workspace.canonical_record("critic-report")
+        if review_record is None or review_record.producer_task_id != failed_review_task.id:
+            raise ProcessingError("Author repair requires the failed canonical critic report")
+        try:
+            critic_path = workspace.root / review_record.path
+            if hash_file(critic_path) != review_record.digest:
+                raise ProcessingError("Author repair critic report failed its digest check")
+            report = CriticReport.model_validate_json(critic_path.read_text(encoding="utf-8"))
+        except (OSError, PydanticValidationError) as exc:
+            if isinstance(exc, ProcessingError):
+                raise
+            raise ProcessingError(f"Invalid canonical critic report: {exc}") from exc
+        if report.verdict != "fail":
+            raise ProcessingError("Passing reviews do not create Author repair tasks")
     if (
         prior_author_task.role != WorkRole.AUTHOR
         or prior_author_task.scope.get("kind")
@@ -410,7 +416,7 @@ def plan_author_repair_task(
         or prior_author_task.state != WorkState.COMPLETE
     ):
         raise ProcessingError("Author repair requires a completed course Author task")
-    repair_cycle = int(failed_review_task.scope["repair_cycle"]) + 1
+    repair_cycle = int(prior_author_task.scope.get("revision", 1))
     if repair_cycle > MAX_REPAIR_CYCLES:
         raise ProcessingError("Maximum Author repair cycles exceeded")
     if prior_author_task.result_path is None:
@@ -488,7 +494,8 @@ def plan_author_repair_task(
     }
     packet = {
         "instructions": (
-            "Repair every blocking critic finding against the current canonical state. "
+            "Repair every reported compilation error or blocking critic finding against "
+            "the current canonical state. "
             "Write revised drafts only in this task's output directory and submit a complete "
             "Author result so publication remains atomic. Preserve unaffected grounded "
             "material and do not weaken capability claims merely to hide missing affordances. "
@@ -499,7 +506,12 @@ def plan_author_repair_task(
             "repair into another language."
         ),
         "prior_author_result": str(prior_author_task.result_path),
-        "critic_report": {"path": str(review_record.path), "digest": review_record.digest},
+        "critic_report": (
+            {"path": str(review_record.path), "digest": review_record.digest}
+            if review_record is not None
+            else None
+        ),
+        "compilation_error": compilation_error,
         "repair_cycle": repair_cycle,
         "visual_asset_candidates": visual_asset_candidate_packet(workspace),
         "canonical_curriculum": curriculum_packet,
@@ -509,10 +521,13 @@ def plan_author_repair_task(
         "kind": "course-authoring-repair",
         "revision": repair_cycle + 1,
         "repair_of": prior_author_task.id,
-        "review_task_id": failed_review_task.id,
         **curriculum_scope,
         **language_scope,
     }
+    if failed_review_task is not None:
+        repair_scope["review_task_id"] = failed_review_task.id
+    else:
+        repair_scope["compilation_failure_digest"] = stable_hash(compilation_error, length=64)
     if isinstance(prior_author_task.scope.get("skill_id"), str):
         repair_scope["skill_id"] = str(prior_author_task.scope["skill_id"])
     return workspace.ensure_work_item(
@@ -522,6 +537,8 @@ def plan_author_repair_task(
         persona_hint=AUTHOR_PERSONA,
         packet=packet,
         result_schema=AuthorResult.model_json_schema(mode="validation"),
-        dependencies=[failed_review_task.id],
+        dependencies=[
+            failed_review_task.id if failed_review_task is not None else prior_author_task.id
+        ],
         snapshot_digest=run.snapshot_digest,
     )

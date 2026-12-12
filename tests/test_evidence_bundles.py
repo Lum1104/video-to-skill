@@ -245,7 +245,8 @@ def test_compact_bundle_uses_shareable_allowlist_and_transcript_opt_in(tmp_path:
 
     assert report.mode == EvidenceBundleMode.COMPACT
     assert report.private_sensitive is False
-    assert stat.S_IMODE(output.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(output.stat().st_mode) == 0o600
     with zipfile.ZipFile(output) as archive:
         names = archive.namelist()
         manifest = _manifest(archive)
@@ -329,7 +330,8 @@ def test_archival_bundle_requires_confirmation_is_private_and_excludes_secrets(
 
     assert report.private_sensitive is True
     assert report.warning is not None
-    assert stat.S_IMODE(output.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(output.stat().st_mode) == 0o600
     verified = verify_evidence_bundle(output)
     assert verified.bundle_id == report.bundle_id
     with zipfile.ZipFile(output) as archive:

@@ -155,6 +155,8 @@ pending
 
 An expired lease returns to `pending`. An invalid submission returns an actionable error without creating submitted or rejected states.
 
+Full Author submissions assemble and validate the portable blueprint before publishing canonical records or completing the lease. A rejected result can be corrected and submitted again with the same live lease. This includes cross-record rules such as core-principle claims belonging to `SKILL.md`, provenance for every artifact, and valid draft content.
+
 A failed quality review is still a completed Review execution. It creates a new dependent Author task instead of changing the original task to a follow-up state.
 
 Edition tasks may depend on the completed integrated Analyze task from the evidence run. This is the only cross-run reuse boundary. Their configuration pins the Analyze producer, snapshot, canonical digests, source digest, and depth-contract digest. A source/depth refresh or changed Analyze head rejects the old edition instead of silently reusing new evidence.
@@ -224,7 +226,7 @@ After all applicable trials complete exactly once, an `independent-review` task 
 
 A pass requires no blocking findings and no failed applicable behavior checks. A fail requires a blocking finding or failed behavior check. Both canonical reports name the same Review task and bind the Author snapshot, catalog digest, target build ID, and target content digest. The behavior report also binds every applicable check to one immutable raw trial result.
 
-A failed Review creates a complete Author revision task pinned to the same curriculum option and selection digests, followed by a new independent Review. The coordinator permits at most three repair cycles and never reopens the settled curriculum choice.
+A failed Review creates a complete Author revision task pinned to the same curriculum option and selection digests, followed by a new independent Review. Resuming an older workspace whose accepted Author content cannot compile creates a revision task with the compiler diagnostic and the prior Author as its dependency. The coordinator permits at most two repair cycles and preserves the settled curriculum choice and artifact language. Multi-Skill runs dispatch repairs alongside ready work for other Skills. Missing or corrupted canonical files remain explicit errors.
 
 ## Deterministic compilation
 

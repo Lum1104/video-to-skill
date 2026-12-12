@@ -20,3 +20,4 @@ if defined VIDEO_TO_SKILL_PYTHON (
     )
   )
 )
+exit /b %errorlevel%

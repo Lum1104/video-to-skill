@@ -1,5 +1,3 @@
-"""Deterministic, policy-bounded evidence bundle export."""
-
 from __future__ import annotations
 
 import json
@@ -21,7 +19,7 @@ from typing import Any, BinaryIO, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from video_to_skill import __version__
+from video_to_skill import __version__, secure_fs
 from video_to_skill.editions import load_edition_state_by_id
 from video_to_skill.errors import ProcessingError
 from video_to_skill.generation import CourseAsset
@@ -335,23 +333,21 @@ def _lexical_child(root: Path, *parts: str) -> Path:
     return candidate
 
 
-def _open_directory_components(path: Path) -> list[int]:
+def _open_directory_components(path: Path) -> list[secure_fs.Directory]:
     lexical = Path(os.path.abspath(path))
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow
-    descriptors: list[int] = []
+    descriptors: list[secure_fs.Directory] = []
     try:
         anchor = lexical.anchor or os.path.sep
-        current_fd = os.open(anchor, flags)
+        current_fd = secure_fs.open_directory(anchor)
         descriptors.append(current_fd)
         anchor_parts = len(Path(anchor).parts)
         for part in lexical.parts[anchor_parts:]:
-            current_fd = os.open(part, flags, dir_fd=current_fd)
+            current_fd = secure_fs.open_directory(part, dir_fd=current_fd)
             descriptors.append(current_fd)
         return descriptors
     except OSError as exc:
         for descriptor in reversed(descriptors):
-            os.close(descriptor)
+            secure_fs.close_directory(descriptor)
         raise ProcessingError(f"Evidence bundle directory path is unsafe: {lexical}") from exc
 
 
@@ -371,16 +367,17 @@ def _open_regular_beneath(
     if not relative.parts or any(part in {"", ".", ".."} for part in relative.parts):
         raise ProcessingError("Evidence bundle input path is invalid")
     nofollow = getattr(os, "O_NOFOLLOW", 0)
-    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow
-    descriptors: list[int] = []
+    descriptors: list[secure_fs.Directory] = []
+    descriptor: int | None = None
     try:
         descriptors = _open_directory_components(lexical_root)
         current_fd = descriptors[-1]
         for part in relative.parts[:-1]:
-            current_fd = os.open(part, directory_flags, dir_fd=current_fd)
+            current_fd = secure_fs.open_directory(part, dir_fd=current_fd)
             descriptors.append(current_fd)
-        descriptor = os.open(relative.parts[-1], os.O_RDONLY | nofollow, dir_fd=current_fd)
-        descriptors.append(descriptor)
+        descriptor = secure_fs.open_file(
+            relative.parts[-1], os.O_RDONLY | nofollow, dir_fd=current_fd
+        )
         metadata = os.fstat(descriptor)
         if not stat.S_ISREG(metadata.st_mode):
             raise ProcessingError("Evidence bundle inputs must be regular files")
@@ -390,8 +387,10 @@ def _open_regular_beneath(
     except OSError as exc:
         raise ProcessingError(f"Evidence bundle input path is unsafe: {relative}") from exc
     finally:
-        for descriptor in reversed(descriptors):
+        if descriptor is not None:
             os.close(descriptor)
+        for directory in reversed(descriptors):
+            secure_fs.close_directory(directory)
 
 
 def _digest_source(
@@ -2025,13 +2024,13 @@ def _publish_bundle(
 ) -> EvidenceBundleReport:
     destination = _destination(workspace, output)
     nofollow = getattr(os, "O_NOFOLLOW", 0)
-    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow
-    parent_fd = os.open(destination.parent, directory_flags)
+    directories = _open_directory_components(destination.parent)
+    parent_fd = directories[-1]
     temporary_name = f".{destination.name}.{secrets.token_hex(12)}.tmp"
     temporary_fd = -1
     existing_identical = False
     try:
-        temporary_fd = os.open(
+        temporary_fd = secure_fs.open_file(
             temporary_name,
             os.O_RDWR | os.O_CREAT | os.O_EXCL | nofollow,
             0o600,
@@ -2046,7 +2045,7 @@ def _publish_bundle(
         if verification.bundle_id != manifest.bundle_id:
             raise ProcessingError("Evidence bundle self-verification returned a different identity")
         try:
-            os.link(
+            secure_fs.link(
                 temporary_name,
                 destination.name,
                 src_dir_fd=parent_fd,
@@ -2054,12 +2053,14 @@ def _publish_bundle(
                 follow_symlinks=False,
             )
         except FileExistsError:
-            metadata = os.stat(destination.name, dir_fd=parent_fd, follow_symlinks=False)
+            metadata = secure_fs.stat(destination.name, dir_fd=parent_fd, follow_symlinks=False)
             if not stat.S_ISREG(metadata.st_mode):
                 raise ProcessingError(
                     "Evidence bundle output target is not a regular file"
                 ) from None
-            existing_fd = os.open(destination.name, os.O_RDONLY | nofollow, dir_fd=parent_fd)
+            existing_fd = secure_fs.open_file(
+                destination.name, os.O_RDONLY | nofollow, dir_fd=parent_fd
+            )
             try:
                 if not _files_equal(temporary_fd, existing_fd):
                     raise ProcessingError(
@@ -2068,8 +2069,8 @@ def _publish_bundle(
             finally:
                 os.close(existing_fd)
             existing_identical = True
-        os.chmod(destination.name, 0o600, dir_fd=parent_fd, follow_symlinks=False)
-        os.fsync(parent_fd)
+        secure_fs.chmod(destination.name, 0o600, dir_fd=parent_fd, follow_symlinks=False)
+        secure_fs.sync_directory(parent_fd)
         with os.fdopen(os.dup(temporary_fd), "rb") as handle:
             digest, size = _hash_open_file(handle)
     except OSError as exc:
@@ -2078,8 +2079,9 @@ def _publish_bundle(
         if temporary_fd >= 0:
             os.close(temporary_fd)
         with suppress(FileNotFoundError):
-            os.unlink(temporary_name, dir_fd=parent_fd)
-        os.close(parent_fd)
+            secure_fs.unlink(temporary_name, dir_fd=parent_fd)
+        for directory in reversed(directories):
+            secure_fs.close_directory(directory)
     warning = (
         "PRIVATE ARCHIVAL BUNDLE: contains sensitive source evidence; keep it out of normal Git "
         "history and generated Skill distributions."
