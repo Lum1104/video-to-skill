@@ -1,5 +1,3 @@
-"""Immutable same-evidence publication editions and their Analyze lineage."""
-
 from __future__ import annotations
 
 import json
@@ -22,6 +20,7 @@ from pydantic import (
     model_validator,
 )
 
+from video_to_skill import secure_fs
 from video_to_skill.errors import ProcessingError
 from video_to_skill.models import ObservationProducer
 from video_to_skill.orchestration import CurriculumPlan, CurriculumSelection
@@ -153,25 +152,21 @@ def _configuration_payload(configuration: EditionConfiguration) -> dict[str, Any
     return configuration.model_dump(mode="json", exclude={"config_digest"})
 
 
-def _directory_flags() -> int:
-    return os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-
-
 @contextmanager
 def _open_child_directory(
-    parent_fd: int,
+    parent_fd: secure_fs.Directory,
     name: str,
     *,
     create: bool,
-) -> Iterator[int]:
+) -> Iterator[secure_fs.Directory]:
     if create:
         with suppress(FileExistsError):
-            os.mkdir(name, mode=0o700, dir_fd=parent_fd)
-    descriptor = os.open(name, _directory_flags(), dir_fd=parent_fd)
+            secure_fs.mkdir(name, mode=0o700, dir_fd=parent_fd)
+    descriptor = secure_fs.open_directory(name, dir_fd=parent_fd)
     try:
         yield descriptor
     finally:
-        os.close(descriptor)
+        secure_fs.close_directory(descriptor)
 
 
 @contextmanager
@@ -180,11 +175,11 @@ def _open_edition_directory(
     edition_id: str,
     *,
     create: bool,
-) -> Iterator[int]:
+) -> Iterator[secure_fs.Directory]:
     if not _EDITION_ID_RE.fullmatch(edition_id):
         raise ProcessingError("Edition id is invalid")
     try:
-        root_fd = os.open(workspace.root, _directory_flags())
+        root_fd = secure_fs.open_directory(workspace.root)
         try:
             with (
                 _open_child_directory(root_fd, "editions", create=create) as editions_fd,
@@ -196,7 +191,7 @@ def _open_edition_directory(
             ):
                 yield edition_fd
         finally:
-            os.close(root_fd)
+            secure_fs.close_directory(root_fd)
     except (FileNotFoundError, NotADirectoryError) as exc:
         raise ProcessingError(f"Unknown workspace edition id: {edition_id}") from exc
     except OSError as exc:
@@ -209,10 +204,10 @@ def _json_bytes(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
-def _read_bounded_file(directory_fd: int, name: str, *, missing: str) -> bytes:
+def _read_bounded_file(directory_fd: secure_fs.Directory, name: str, *, missing: str) -> bytes:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(name, flags, dir_fd=directory_fd)
+        descriptor = secure_fs.open_file(name, flags, dir_fd=directory_fd)
     except FileNotFoundError as exc:
         raise ProcessingError(missing) from exc
     try:
@@ -225,45 +220,45 @@ def _read_bounded_file(directory_fd: int, name: str, *, missing: str) -> bytes:
         os.close(descriptor)
 
 
-def _write_temporary(directory_fd: int, name: str, payload: bytes) -> str:
+def _write_temporary(directory_fd: secure_fs.Directory, name: str, payload: bytes) -> str:
     temporary_name = f".{name}.{secrets.token_hex(12)}.tmp"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(temporary_name, flags, 0o600, dir_fd=directory_fd)
+    descriptor = secure_fs.open_file(temporary_name, flags, 0o600, dir_fd=directory_fd)
     try:
         with os.fdopen(descriptor, "wb", closefd=False) as handle:
             handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
     except Exception:
-        os.unlink(temporary_name, dir_fd=directory_fd)
+        secure_fs.unlink(temporary_name, dir_fd=directory_fd)
         raise
     finally:
         os.close(descriptor)
     return temporary_name
 
 
-def _replace_json_at(directory_fd: int, name: str, value: object) -> None:
+def _replace_json_at(directory_fd: secure_fs.Directory, name: str, value: object) -> None:
     temporary_name = _write_temporary(directory_fd, name, _json_bytes(value))
     try:
-        os.replace(
+        secure_fs.replace(
             temporary_name,
             name,
             src_dir_fd=directory_fd,
             dst_dir_fd=directory_fd,
         )
-        os.fsync(directory_fd)
+        secure_fs.sync_directory(directory_fd)
     finally:
         with suppress(FileNotFoundError):
-            os.unlink(temporary_name, dir_fd=directory_fd)
+            secure_fs.unlink(temporary_name, dir_fd=directory_fd)
 
 
-def _cas_json_at(directory_fd: int, name: str, value: object) -> bool:
+def _cas_json_at(directory_fd: secure_fs.Directory, name: str, value: object) -> bool:
     """Install one immutable JSON file without a last-writer-wins replacement."""
 
     temporary_name = _write_temporary(directory_fd, name, _json_bytes(value))
     try:
         try:
-            os.link(
+            secure_fs.link(
                 temporary_name,
                 name,
                 src_dir_fd=directory_fd,
@@ -272,10 +267,10 @@ def _cas_json_at(directory_fd: int, name: str, value: object) -> bool:
             )
         except FileExistsError:
             return False
-        os.fsync(directory_fd)
+        secure_fs.sync_directory(directory_fd)
         return True
     finally:
-        os.unlink(temporary_name, dir_fd=directory_fd)
+        secure_fs.unlink(temporary_name, dir_fd=directory_fd)
 
 
 def _validated_state(raw: bytes, *, edition_id: str) -> EditionState:
@@ -295,7 +290,9 @@ def edition_state_exists(workspace: Workspace, edition_id: str) -> bool:
     try:
         with _open_edition_directory(workspace, edition_id, create=False) as directory_fd:
             try:
-                metadata = os.stat("edition.json", dir_fd=directory_fd, follow_symlinks=False)
+                metadata = secure_fs.stat(
+                    "edition.json", dir_fd=directory_fd, follow_symlinks=False
+                )
             except FileNotFoundError:
                 return False
             if not stat.S_ISREG(metadata.st_mode):
@@ -590,9 +587,11 @@ def materialize_reused_curriculum(
 
 
 @contextmanager
-def _open_identity_directory(workspace: Workspace, *, create: bool) -> Iterator[int]:
+def _open_identity_directory(
+    workspace: Workspace, *, create: bool
+) -> Iterator[secure_fs.Directory]:
     try:
-        root_fd = os.open(workspace.root, _directory_flags())
+        root_fd = secure_fs.open_directory(workspace.root)
         try:
             with (
                 _open_child_directory(root_fd, "analysis", create=create) as analysis_fd,
@@ -604,7 +603,7 @@ def _open_identity_directory(workspace: Workspace, *, create: bool) -> Iterator[
             ):
                 yield identity_fd
         finally:
-            os.close(root_fd)
+            secure_fs.close_directory(root_fd)
     except FileNotFoundError as exc:
         raise ProcessingError("Logical identity family is not established") from exc
     except OSError as exc:

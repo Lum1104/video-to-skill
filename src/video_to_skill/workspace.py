@@ -1,5 +1,3 @@
-"""SQLite-backed resumable evidence workspace."""
-
 from __future__ import annotations
 
 import json
@@ -16,6 +14,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any, Protocol, cast
 
+from video_to_skill import secure_fs
 from video_to_skill.config import Settings
 from video_to_skill.errors import ProcessingError
 from video_to_skill.models import (
@@ -297,26 +296,24 @@ class Workspace:
         """Return an isolated workspace view for one decomposed Skill."""
 
         scope_id = self.skill_scope_id(skill_id)
-        directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-        nofollow = getattr(os, "O_NOFOLLOW", 0)
-        descriptors: list[int] = []
+        descriptors: list[secure_fs.Directory] = []
         try:
-            root_fd = os.open(self.root, directory_flags | nofollow)
+            root_fd = secure_fs.open_directory(self.root)
             descriptors.append(root_fd)
             with suppress(FileExistsError):
-                os.mkdir("editions", dir_fd=root_fd)
-            editions_fd = os.open("editions", directory_flags | nofollow, dir_fd=root_fd)
+                secure_fs.mkdir("editions", dir_fd=root_fd)
+            editions_fd = secure_fs.open_directory("editions", dir_fd=root_fd)
             descriptors.append(editions_fd)
             with suppress(FileExistsError):
-                os.mkdir(scope_id, dir_fd=editions_fd)
-            scope_fd = os.open(scope_id, directory_flags | nofollow, dir_fd=editions_fd)
+                secure_fs.mkdir(scope_id, dir_fd=editions_fd)
+            scope_fd = secure_fs.open_directory(scope_id, dir_fd=editions_fd)
             descriptors.append(scope_fd)
         except OSError as exc:
             raise ProcessingError(f"Skill workspace scope is unsafe: {scope_id}") from exc
         finally:
             for descriptor in reversed(descriptors):
                 with suppress(OSError):
-                    os.close(descriptor)
+                    secure_fs.close_directory(descriptor)
         return self.for_edition(scope_id)
 
     def _prepare_edition_directories(self) -> None:
@@ -324,39 +321,33 @@ class Workspace:
 
         if self.edition_id is None:
             return
-        directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-        nofollow = getattr(os, "O_NOFOLLOW", 0)
-        descriptors: list[int] = []
+        descriptors: list[secure_fs.Directory] = []
         try:
-            root_fd = os.open(self.root, directory_flags | nofollow)
+            root_fd = secure_fs.open_directory(self.root)
             descriptors.append(root_fd)
-            editions_fd = os.open(
+            editions_fd = secure_fs.open_directory(
                 "editions",
-                directory_flags | nofollow,
                 dir_fd=root_fd,
             )
             descriptors.append(editions_fd)
-            edition_fd = os.open(
+            edition_fd = secure_fs.open_directory(
                 self.edition_id,
-                directory_flags | nofollow,
                 dir_fd=editions_fd,
             )
             descriptors.append(edition_fd)
             for child in ("analysis", "builds"):
                 with suppress(FileExistsError):
-                    os.mkdir(child, dir_fd=edition_fd)
-                child_fd = os.open(
+                    secure_fs.mkdir(child, dir_fd=edition_fd)
+                child_fd = secure_fs.open_directory(
                     child,
-                    directory_flags | nofollow,
                     dir_fd=edition_fd,
                 )
                 descriptors.append(child_fd)
                 if child == "analysis":
                     with suppress(FileExistsError):
-                        os.mkdir("tasks", dir_fd=child_fd)
-                    tasks_fd = os.open(
+                        secure_fs.mkdir("tasks", dir_fd=child_fd)
+                    tasks_fd = secure_fs.open_directory(
                         "tasks",
-                        directory_flags | nofollow,
                         dir_fd=child_fd,
                     )
                     descriptors.append(tasks_fd)
@@ -366,7 +357,7 @@ class Workspace:
             ) from exc
         finally:
             for descriptor in reversed(descriptors):
-                os.close(descriptor)
+                secure_fs.close_directory(descriptor)
 
     def _edition_relative_parts(self, path: Path) -> tuple[str, ...]:
         if self.edition_dir is None:
@@ -398,18 +389,17 @@ class Workspace:
         directory: Path,
         *,
         create: bool,
-    ) -> Iterator[int]:
+    ) -> Iterator[secure_fs.Directory]:
         parts = self._workspace_relative_parts(directory)
-        descriptors: list[int] = []
-        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        descriptors: list[secure_fs.Directory] = []
         try:
-            current_fd = os.open(self.root, flags)
+            current_fd = secure_fs.open_directory(self.root)
             descriptors.append(current_fd)
             for part in parts:
                 if create:
                     with suppress(FileExistsError):
-                        os.mkdir(part, mode=0o700, dir_fd=current_fd)
-                current_fd = os.open(part, flags, dir_fd=current_fd)
+                        secure_fs.mkdir(part, mode=0o700, dir_fd=current_fd)
+                current_fd = secure_fs.open_directory(part, dir_fd=current_fd)
                 descriptors.append(current_fd)
             yield current_fd
         except OSError as exc:
@@ -419,7 +409,7 @@ class Workspace:
             ) from exc
         finally:
             for descriptor in reversed(descriptors):
-                os.close(descriptor)
+                secure_fs.close_directory(descriptor)
 
     @contextmanager
     def _edition_directory_descriptor(
@@ -427,30 +417,29 @@ class Workspace:
         directory: Path,
         *,
         create: bool,
-    ) -> Iterator[int]:
+    ) -> Iterator[secure_fs.Directory]:
         parts = self._edition_relative_parts(directory)
-        descriptors: list[int] = []
-        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        descriptors: list[secure_fs.Directory] = []
         try:
-            root_fd = os.open(self.root, flags)
+            root_fd = secure_fs.open_directory(self.root)
             descriptors.append(root_fd)
-            editions_fd = os.open("editions", flags, dir_fd=root_fd)
+            editions_fd = secure_fs.open_directory("editions", dir_fd=root_fd)
             descriptors.append(editions_fd)
             assert self.edition_id is not None
-            current_fd = os.open(self.edition_id, flags, dir_fd=editions_fd)
+            current_fd = secure_fs.open_directory(self.edition_id, dir_fd=editions_fd)
             descriptors.append(current_fd)
             for part in parts:
                 if create:
                     with suppress(FileExistsError):
-                        os.mkdir(part, mode=0o700, dir_fd=current_fd)
-                current_fd = os.open(part, flags, dir_fd=current_fd)
+                        secure_fs.mkdir(part, mode=0o700, dir_fd=current_fd)
+                current_fd = secure_fs.open_directory(part, dir_fd=current_fd)
                 descriptors.append(current_fd)
             yield current_fd
         except OSError as exc:
             raise ProcessingError(f"Edition descendant namespace is unsafe: {directory}") from exc
         finally:
             for descriptor in reversed(descriptors):
-                os.close(descriptor)
+                secure_fs.close_directory(descriptor)
 
     def ensure_directory(self, directory: Path) -> None:
         if self.edition_id is None:
@@ -469,7 +458,7 @@ class Workspace:
             flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
             try:
                 with self._workspace_directory_descriptor(parent, create=False) as parent_fd:
-                    descriptor = os.open(parts[-1], flags, dir_fd=parent_fd)
+                    descriptor = secure_fs.open_file(parts[-1], flags, dir_fd=parent_fd)
                     try:
                         metadata = os.fstat(descriptor)
                         if not stat.S_ISREG(metadata.st_mode):
@@ -491,7 +480,7 @@ class Workspace:
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         try:
             with self._edition_directory_descriptor(parent, create=False) as parent_fd:
-                descriptor = os.open(parts[-1], flags, dir_fd=parent_fd)
+                descriptor = secure_fs.open_file(parts[-1], flags, dir_fd=parent_fd)
                 try:
                     metadata = os.fstat(descriptor)
                     if not stat.S_ISREG(metadata.st_mode):
@@ -522,7 +511,7 @@ class Workspace:
             parent = self.root.joinpath(*parts[:-1])
             with self._workspace_directory_descriptor(parent, create=True) as parent_fd:
                 try:
-                    existing = os.stat(parts[-1], dir_fd=parent_fd, follow_symlinks=False)
+                    existing = secure_fs.stat(parts[-1], dir_fd=parent_fd, follow_symlinks=False)
                 except FileNotFoundError:
                     existing = None
                 if existing is not None:
@@ -532,39 +521,39 @@ class Workspace:
                         raise ProcessingError(f"Workspace file already exists: {path}")
                 temporary_name = f".{parts[-1]}.{secrets.token_hex(12)}.tmp"
                 flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-                descriptor = os.open(temporary_name, flags, 0o600, dir_fd=parent_fd)
+                descriptor = secure_fs.open_file(temporary_name, flags, 0o600, dir_fd=parent_fd)
                 try:
                     with os.fdopen(descriptor, "wb", closefd=False) as handle:
                         handle.write(payload)
                         handle.flush()
                         os.fsync(handle.fileno())
                     if overwrite:
-                        os.replace(
+                        secure_fs.replace(
                             temporary_name,
                             parts[-1],
                             src_dir_fd=parent_fd,
                             dst_dir_fd=parent_fd,
                         )
                     else:
-                        os.link(
+                        secure_fs.link(
                             temporary_name,
                             parts[-1],
                             src_dir_fd=parent_fd,
                             dst_dir_fd=parent_fd,
                             follow_symlinks=False,
                         )
-                    os.fsync(parent_fd)
+                    secure_fs.sync_directory(parent_fd)
                 finally:
                     os.close(descriptor)
                     with suppress(FileNotFoundError):
-                        os.unlink(temporary_name, dir_fd=parent_fd)
+                        secure_fs.unlink(temporary_name, dir_fd=parent_fd)
             return
         parts = self._edition_relative_parts(path)
         assert self.edition_dir is not None
         parent = self.edition_dir.joinpath(*parts[:-1])
         with self._edition_directory_descriptor(parent, create=True) as parent_fd:
             try:
-                existing = os.stat(parts[-1], dir_fd=parent_fd, follow_symlinks=False)
+                existing = secure_fs.stat(parts[-1], dir_fd=parent_fd, follow_symlinks=False)
             except FileNotFoundError:
                 existing = None
             if existing is not None:
@@ -574,32 +563,32 @@ class Workspace:
                     raise ProcessingError(f"Edition file already exists: {path}")
             temporary_name = f".{parts[-1]}.{secrets.token_hex(12)}.tmp"
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-            descriptor = os.open(temporary_name, flags, 0o600, dir_fd=parent_fd)
+            descriptor = secure_fs.open_file(temporary_name, flags, 0o600, dir_fd=parent_fd)
             try:
                 with os.fdopen(descriptor, "wb", closefd=False) as handle:
                     handle.write(payload)
                     handle.flush()
                     os.fsync(handle.fileno())
                 if overwrite:
-                    os.replace(
+                    secure_fs.replace(
                         temporary_name,
                         parts[-1],
                         src_dir_fd=parent_fd,
                         dst_dir_fd=parent_fd,
                     )
                 else:
-                    os.link(
+                    secure_fs.link(
                         temporary_name,
                         parts[-1],
                         src_dir_fd=parent_fd,
                         dst_dir_fd=parent_fd,
                         follow_symlinks=False,
                     )
-                os.fsync(parent_fd)
+                secure_fs.sync_directory(parent_fd)
             finally:
                 os.close(descriptor)
                 with suppress(FileNotFoundError):
-                    os.unlink(temporary_name, dir_fd=parent_fd)
+                    secure_fs.unlink(temporary_name, dir_fd=parent_fd)
 
     def write_json(self, path: Path, value: Any, *, overwrite: bool = True) -> None:
         if hasattr(value, "model_dump"):
@@ -617,10 +606,10 @@ class Workspace:
             parent = self.root.joinpath(*parts[:-1])
             try:
                 with self._workspace_directory_descriptor(parent, create=False) as parent_fd:
-                    metadata = os.stat(parts[-1], dir_fd=parent_fd, follow_symlinks=False)
+                    metadata = secure_fs.stat(parts[-1], dir_fd=parent_fd, follow_symlinks=False)
                     if not stat.S_ISREG(metadata.st_mode):
                         raise ProcessingError(f"Workspace file target is unsafe: {path}")
-                    os.unlink(parts[-1], dir_fd=parent_fd)
+                    secure_fs.unlink(parts[-1], dir_fd=parent_fd)
             except FileNotFoundError:
                 return
             return
@@ -629,10 +618,10 @@ class Workspace:
         parent = self.edition_dir.joinpath(*parts[:-1])
         try:
             with self._edition_directory_descriptor(parent, create=False) as parent_fd:
-                metadata = os.stat(parts[-1], dir_fd=parent_fd, follow_symlinks=False)
+                metadata = secure_fs.stat(parts[-1], dir_fd=parent_fd, follow_symlinks=False)
                 if not stat.S_ISREG(metadata.st_mode):
                     raise ProcessingError(f"Edition file target is unsafe: {path}")
-                os.unlink(parts[-1], dir_fd=parent_fd)
+                secure_fs.unlink(parts[-1], dir_fd=parent_fd)
         except FileNotFoundError:
             return
 
@@ -2637,14 +2626,13 @@ class Workspace:
             ).encode("utf-8")
             for record in records
         )
-        directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
         nofollow = getattr(os, "O_NOFOLLOW", 0)
-        descriptors: list[int] = []
+        descriptors: list[secure_fs.Directory] = []
         temporary_name = f".{relative.name}.{secrets.token_hex(12)}.tmp"
 
-        def read_existing(directory_fd: int) -> bytes:
+        def read_existing(directory_fd: secure_fs.Directory) -> bytes:
             flags = os.O_RDONLY | nofollow
-            descriptor = os.open(relative.name, flags, dir_fd=directory_fd)
+            descriptor = secure_fs.open_file(relative.name, flags, dir_fd=directory_fd)
             try:
                 metadata = os.fstat(descriptor)
                 if not stat.S_ISREG(metadata.st_mode):
@@ -2664,26 +2652,26 @@ class Workspace:
             return existing_payload
 
         try:
-            current_fd = os.open(self.root, directory_flags | nofollow)
+            current_fd = secure_fs.open_directory(self.root)
             descriptors.append(current_fd)
             for part in relative.parts[:-1]:
                 with suppress(FileExistsError):
-                    os.mkdir(part, mode=0o700, dir_fd=current_fd)
-                current_fd = os.open(part, directory_flags | nofollow, dir_fd=current_fd)
+                    secure_fs.mkdir(part, mode=0o700, dir_fd=current_fd)
+                current_fd = secure_fs.open_directory(part, dir_fd=current_fd)
                 descriptors.append(current_fd)
             try:
-                existing = os.stat(relative.name, dir_fd=current_fd, follow_symlinks=False)
+                existing = secure_fs.stat(relative.name, dir_fd=current_fd, follow_symlinks=False)
             except FileNotFoundError:
                 existing = None
             if existing is not None and not stat.S_ISREG(existing.st_mode):
                 raise ProcessingError("Tool-run export target is not a regular file")
             if existing is not None:
                 read_existing(current_fd)
-                os.fsync(current_fd)
+                secure_fs.sync_directory(current_fd)
                 existing = None
                 return self._tool_run_export_report(records, payload, relative)
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow
-            output_fd = os.open(temporary_name, flags, 0o600, dir_fd=current_fd)
+            output_fd = secure_fs.open_file(temporary_name, flags, 0o600, dir_fd=current_fd)
             try:
                 with os.fdopen(output_fd, "wb", closefd=False) as handle:
                     handle.write(payload)
@@ -2692,7 +2680,7 @@ class Workspace:
             finally:
                 os.close(output_fd)
             try:
-                os.link(
+                secure_fs.link(
                     temporary_name,
                     relative.name,
                     src_dir_fd=current_fd,
@@ -2701,15 +2689,15 @@ class Workspace:
                 )
             except FileExistsError:
                 read_existing(current_fd)
-            os.fsync(current_fd)
+            secure_fs.sync_directory(current_fd)
         except OSError as exc:
             raise ProcessingError(f"Tool-run export path is unsafe: {relative}") from exc
         finally:
             if descriptors:
                 with suppress(FileNotFoundError):
-                    os.unlink(temporary_name, dir_fd=descriptors[-1])
+                    secure_fs.unlink(temporary_name, dir_fd=descriptors[-1])
             for descriptor in reversed(descriptors):
-                os.close(descriptor)
+                secure_fs.close_directory(descriptor)
         return self._tool_run_export_report(records, payload, relative)
 
     @staticmethod

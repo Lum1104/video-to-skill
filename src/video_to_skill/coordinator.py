@@ -1,5 +1,3 @@
-"""Quiescence-driven orchestration over durable workspace tasks."""
-
 from __future__ import annotations
 
 import json
@@ -23,6 +21,7 @@ from video_to_skill.artifact_language import (
 from video_to_skill.author import plan_author_task, submit_author_result
 from video_to_skill.compiler import (
     WorkspaceBuildResult,
+    assemble_workspace_blueprint,
     build_workspace_skill,
     compile_workspace_blueprint,
     portable_build_matches,
@@ -55,8 +54,8 @@ from video_to_skill.editions import (
     materialize_reused_curriculum,
     public_edition_lineage,
 )
-from video_to_skill.errors import ProcessingError
-from video_to_skill.generation import CurriculumDesign
+from video_to_skill.errors import AuthorCompilationError, ProcessingError
+from video_to_skill.generation import COURSE_SKILL_RENDERER_CONTRACT_VERSION, CurriculumDesign
 from video_to_skill.installation import SkillHost, host_invocation_prefix, host_skill_root
 from video_to_skill.models import AnalysisDepthContract
 from video_to_skill.orchestration import (
@@ -429,6 +428,23 @@ def _plan_skill_pack_decision_task(
     )
 
 
+def _compilation_repair_task(
+    workspace: Workspace,
+    run: AnalysisRun,
+    author_task: WorkItem,
+) -> WorkItem | None:
+    try:
+        assemble_workspace_blueprint(workspace)
+    except AuthorCompilationError as exc:
+        return plan_author_repair_task(
+            workspace,
+            run,
+            prior_author_task=author_task,
+            compilation_error=str(exc),
+        )
+    return None
+
+
 def _advance_multi_skill_pack(
     base_workspace: Workspace,
     base_run: AnalysisRun,
@@ -499,6 +515,11 @@ def _advance_multi_skill_pack(
             pending_authors.append((skill_view, author_task))
             continue
 
+        compilation_repair = _compilation_repair_task(skill_view, skill_run, author_task)
+        if compilation_repair is not None:
+            pending_authors.append((skill_view, compilation_repair))
+            continue
+
         repair_cycle = max(0, int(author_task.scope.get("revision", 1)) - 1)
         current_reviewed_snapshot_digest, _ = reconstruct_review_snapshot(
             skill_view,
@@ -512,6 +533,8 @@ def _advance_multi_skill_pack(
                 scope_value=author_task.id,
             )
             if item.scope.get("kind") == "independent-review"
+            and item.scope.get("renderer_contract_version")
+            == COURSE_SKILL_RENDERER_CONTRACT_VERSION
             and item.scope.get("repair_cycle") == repair_cycle
             and item.scope.get("analysis_depth_contract_digest") == current_analysis_depth_digest
             and item.scope.get("reviewed_snapshot_digest") == current_reviewed_snapshot_digest
@@ -561,23 +584,12 @@ def _advance_multi_skill_pack(
             raise ProcessingError(f"Canonical critic report for '{skill.id}' has invalid verdict")
         ready_skills.append((skill, skill_view, skill_run, author_task, review_task))
 
-    if pending_curricula:
+    pending_tasks = [*pending_curricula, *pending_authors, *pending_reviews]
+    if pending_tasks:
         return _actions_required_scoped(
             base_workspace,
-            pending_curricula,
-            parallel_group=f"{base_run.id}-skill-curriculum",
-        )
-    if pending_authors:
-        return _actions_required_scoped(
-            base_workspace,
-            pending_authors,
-            parallel_group=f"{base_run.id}-skill-author",
-        )
-    if pending_reviews:
-        return _actions_required_scoped(
-            base_workspace,
-            pending_reviews,
-            parallel_group=f"{base_run.id}-skill-review",
+            pending_tasks,
+            parallel_group=f"{base_run.id}-skill-work",
         )
 
     base_output = Path(str(configuration["output"]))
@@ -1524,6 +1536,10 @@ def advance_run(
             course_author_tasks = bound_course_authors
             author_task = course_author_tasks[-1]
 
+        compilation_repair = _compilation_repair_task(workspace, run, author_task)
+        if compilation_repair is not None:
+            return _actions_required(workspace, [compilation_repair])
+
         repair_cycle = max(0, int(author_task.scope.get("revision", 1)) - 1)
         current_analysis_depth = workspace.analysis_depth_contract()
         if current_analysis_depth is None:
@@ -1545,6 +1561,8 @@ def advance_run(
                 scope_value=author_task.id,
             )
             if item.scope.get("kind") == "independent-review"
+            and item.scope.get("renderer_contract_version")
+            == COURSE_SKILL_RENDERER_CONTRACT_VERSION
             and item.scope.get("author_task_id") == author_task.id
             and item.scope.get("repair_cycle") == repair_cycle
             and item.scope.get("analysis_depth_contract_digest") == current_analysis_depth_digest

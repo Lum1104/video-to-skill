@@ -1,6 +1,3 @@
-"""Domain errors with stable exit semantics."""
-
-
 class VideoToSkillError(Exception):
     """Base class for expected, user-actionable failures."""
 
@@ -19,6 +16,10 @@ class SourceError(VideoToSkillError):
 
 class ProcessingError(VideoToSkillError):
     """A media-processing stage failed."""
+
+
+class AuthorCompilationError(ProcessingError):
+    """Structurally invalid authored content requires an Author revision."""
 
 
 class ValidationError(VideoToSkillError):

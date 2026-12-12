@@ -46,7 +46,8 @@ def test_install_generator_skill_is_idempotent(tmp_path: Path) -> None:
     assert engine.is_file()
     assert posix_launcher.is_file()
     assert windows_launcher.is_file()
-    assert posix_launcher.stat().st_mode & stat.S_IXUSR
+    if os.name != "nt":
+        assert posix_launcher.stat().st_mode & stat.S_IXUSR
     assert runtime["python_executable"] == str(Path(sys.executable).absolute())
     assert runtime["engine_entry"] == "scripts/engine.py"
     assert runtime["launchers"] == {

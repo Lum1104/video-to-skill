@@ -8,11 +8,17 @@ import stat
 import struct
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 from test_author import _analyzed_workspace
 from typer.testing import CliRunner
+from windows_acl import (
+    assert_everyone_can_read,
+    assert_private_windows_file,
+    grant_everyone_access,
+)
 
 from video_to_skill.cli import app
 from video_to_skill.config import Settings
@@ -245,7 +251,8 @@ def test_compact_bundle_uses_shareable_allowlist_and_transcript_opt_in(tmp_path:
 
     assert report.mode == EvidenceBundleMode.COMPACT
     assert report.private_sensitive is False
-    assert stat.S_IMODE(output.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(output.stat().st_mode) == 0o600
     with zipfile.ZipFile(output) as archive:
         names = archive.namelist()
         manifest = _manifest(archive)
@@ -299,6 +306,32 @@ def test_compact_bundle_contains_canonical_analysis_and_review_derivatives(tmp_p
         assert "visuals/selected.json" in names
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows native archive permissions")
+@pytest.mark.parametrize("mode", ["compact", "archival"])
+def test_windows_bundle_restricts_new_and_reused_output(tmp_path: Path, mode: str) -> None:
+    workspace = _workspace(tmp_path)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    grant_everyone_access(shared, inherit=True)
+    output = shared / f"{mode}.v2sbundle"
+    first = export_evidence_bundle(
+        workspace, output, mode=mode, confirm_private_archival=mode == "archival"
+    )
+    assert_private_windows_file(output)
+    original = output.read_bytes()
+    grant_everyone_access(output)
+    assert_everyone_can_read(output)
+
+    repeated = export_evidence_bundle(
+        workspace, output, mode=mode, confirm_private_archival=mode == "archival"
+    )
+
+    assert repeated.existing_identical
+    assert repeated.bundle_id == first.bundle_id
+    assert output.read_bytes() == original
+    assert_private_windows_file(output)
+
+
 def test_archival_bundle_requires_confirmation_is_private_and_excludes_secrets(
     tmp_path: Path,
 ) -> None:
@@ -329,7 +362,8 @@ def test_archival_bundle_requires_confirmation_is_private_and_excludes_secrets(
 
     assert report.private_sensitive is True
     assert report.warning is not None
-    assert stat.S_IMODE(output.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(output.stat().st_mode) == 0o600
     verified = verify_evidence_bundle(output)
     assert verified.bundle_id == report.bundle_id
     with zipfile.ZipFile(output) as archive:
@@ -522,7 +556,7 @@ def test_archival_bundle_omits_operational_authority_and_sanitizes_retained_evid
 
         database_copy = tmp_path / "archival-evidence.sqlite3"
         database_copy.write_bytes(archive.read("workspace/evidence.sqlite3"))
-    with sqlite3.connect(database_copy) as connection:
+    with closing(sqlite3.connect(database_copy)) as connection, connection:
         assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         tables = {
             row[0]
@@ -581,7 +615,7 @@ def test_verifier_rejects_checksummed_non_sqlite_archival_database(tmp_path: Pat
 
 def test_verifier_rejects_checksummed_database_with_operational_schema(tmp_path: Path) -> None:
     forged_database = tmp_path / "forged-operational.sqlite3"
-    with sqlite3.connect(forged_database) as connection:
+    with closing(sqlite3.connect(forged_database)) as connection, connection:
         connection.execute(
             "CREATE TABLE work_items(scope_json TEXT, persona_hint TEXT, "
             "packet_digest TEXT, failure_reason TEXT)"
@@ -632,7 +666,7 @@ def test_verifier_rejects_forbidden_source_metadata_in_valid_database(tmp_path: 
     forged_database = tmp_path / "forged-source.sqlite3"
     with zipfile.ZipFile(original) as archive:
         forged_database.write_bytes(archive.read("workspace/evidence.sqlite3"))
-    with sqlite3.connect(forged_database) as connection:
+    with closing(sqlite3.connect(forged_database)) as connection, connection:
         raw = connection.execute(
             "SELECT descriptor_json FROM sources WHERE id='source-one'"
         ).fetchone()
@@ -729,7 +763,7 @@ def test_verifier_rejects_typed_evidence_scalar_mismatch(
         forged_database.write_bytes(archive.read("workspace/evidence.sqlite3"))
         source_lineage = _manifest(archive)["source_lineage"]
     assert isinstance(source_lineage, list)
-    with sqlite3.connect(forged_database) as connection:
+    with closing(sqlite3.connect(forged_database)) as connection, connection:
         connection.execute(f"UPDATE {table} SET {column}=?", (bad_value,))
     records = _archival_records()
     records["workspace/evidence.sqlite3"] = (

@@ -257,6 +257,7 @@ def test_failed_runtime_repair_does_not_loop(
     assert not runtime.exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX exec handoff")
 def test_bootstrap_checkout_prepends_runtime_scripts_to_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -282,6 +283,30 @@ def test_bootstrap_checkout_prepends_runtime_scripts_to_path(
         (str(runtime_python.parent), existing_path),
     )
     assert bootstrap.os.environ[bootstrap.BOOTSTRAP_GUARD] == "1"
+
+
+@pytest.mark.parametrize("returncode", [0, 7])
+def test_runtime_handoff_waits_for_output_and_propagates_exit(returncode: int) -> None:
+    child = (
+        "import sys, time; time.sleep(0.2); "
+        "print('runtime completed'); print('runtime diagnostics', file=sys.stderr); "
+        f"sys.exit({returncode})"
+    )
+    driver = (
+        "import runpy, sys; "
+        f"engine = runpy.run_path({str(bootstrap.ENGINE_PATH)!r}); "
+        f"engine['_launch_runtime']([sys.executable, '-c', {child!r}])"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", driver],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == returncode
+    assert result.stdout.strip() == "runtime completed"
+    assert result.stderr.strip() == "runtime diagnostics"
 
 
 def test_capability_install_uses_local_editable_extra_without_heavy_download(

@@ -8,7 +8,12 @@ from test_author import _analyzed_workspace, _author_result, _plan_course_author
 
 from video_to_skill.agentic import visual_retention_gaps
 from video_to_skill.author import submit_author_result
+from video_to_skill.compiler import assemble_workspace_blueprint
+from video_to_skill.config import Settings
+from video_to_skill.coordinator import advance_run, submit_workspace_result
 from video_to_skill.errors import ProcessingError
+from video_to_skill.generation import COURSE_SKILL_RENDERER_CONTRACT_VERSION
+from video_to_skill.installation import SkillHost
 from video_to_skill.models import (
     ObservationProducer,
     VisualRetentionInterval,
@@ -24,7 +29,8 @@ from video_to_skill.review import (
     plan_review_task,
     submit_review_result,
 )
-from video_to_skill.utils import atomic_write_json
+from video_to_skill.review_contract import reconstruct_review_snapshot
+from video_to_skill.utils import atomic_write_json, stable_hash
 from video_to_skill.work import AnalysisRun, WorkItem, WorkRole, WorkState
 from video_to_skill.workspace import Workspace
 
@@ -55,6 +61,122 @@ def _plan_review(
         run,
         author_task=author,
     )
+
+
+def _publish_legacy_uncompilable_course(workspace: Workspace, author: WorkItem) -> None:
+    record = workspace.canonical_record("course")
+    assert record is not None
+    course = json.loads((workspace.root / record.path).read_text(encoding="utf-8"))
+    course["core_principles"] = [
+        {
+            "claim_id": "claim-conviction",
+            "text": "Update beliefs with evidence.",
+        }
+    ]
+    path = workspace.tasks_dir / author.id / "output" / "legacy-course.json"
+    atomic_write_json(path, course)
+    workspace.publish_canonical_record(
+        kind="course",
+        record_id="default",
+        source_path=path,
+        producer_task_id=author.id,
+        snapshot_digest=author.snapshot_digest,
+    )
+
+
+def test_run_repairs_accepted_uncompilable_author_and_completes(tmp_path: Path) -> None:
+    workspace, run, author = _authored_workspace(tmp_path)
+    _publish_legacy_uncompilable_course(workspace, author)
+    settings = Settings(cache_root=tmp_path)
+    envelope = advance_run(
+        sources=[],
+        workspace_path=workspace.root,
+        settings=settings,
+        host=SkillHost.CODEX,
+        output=tmp_path / "generated",
+        skill_root=tmp_path / "skills",
+        run_official_validation=False,
+    )
+    [action] = envelope.actions
+    repair = workspace.get_work_item(action.task_id)
+    assert repair.scope["kind"] == "course-authoring-repair"
+    assert repair.scope["repair_of"] == author.id
+    assert repair.dependencies == [author.id]
+    assert workspace.list_work_items(run.id, role=WorkRole.REVIEW) == []
+    repeated = advance_run(sources=[], workspace_path=workspace.root, settings=settings, host=None)
+    assert [item.task_id for item in repeated.actions] == [repair.id]
+    packet = json.loads((workspace.root / repair.packet_path).read_text(encoding="utf-8"))
+    assert "must render in SKILL.md" in json.dumps(packet)
+    lease = json.loads((action.task_path / "lease.json").read_text(encoding="utf-8"))
+    draft = action.task_path / "output" / "course.md"
+    draft.write_text("# Grounded guidance\n", encoding="utf-8")
+    result_path = draft.with_name("result.json")
+    atomic_write_json(result_path, _author_result(repair, str(lease["lease_token"]), draft))
+    submit_workspace_result(workspace, repair.id, result_path)
+    assert assemble_workspace_blueprint(workspace).blueprint.core_principles == []
+    envelope = advance_run(sources=[], workspace_path=workspace.root, settings=settings, host=None)
+    [action] = envelope.actions
+    assert action.role == "review"
+    review = workspace.get_work_item(action.task_id)
+    lease = json.loads((action.task_path / "lease.json").read_text(encoding="utf-8"))
+    result_path = action.task_path / "output" / "result.json"
+    atomic_write_json(result_path, _review_result(workspace, review, str(lease["lease_token"])))
+    submit_workspace_result(workspace, review.id, result_path)
+    completed = advance_run(sources=[], workspace_path=workspace.root, settings=settings, host=None)
+    assert completed.status == "complete"
+
+
+def test_run_does_not_repair_corrupt_canonical_data(tmp_path: Path) -> None:
+    workspace, _run, _author = _authored_workspace(tmp_path)
+    record = workspace.canonical_record("course")
+    assert record is not None
+    (workspace.root / record.path).write_text("{}", encoding="utf-8")
+    with pytest.raises(ProcessingError, match="digest check"):
+        advance_run(
+            sources=[],
+            workspace_path=workspace.root,
+            settings=Settings(cache_root=tmp_path),
+            host=SkillHost.CODEX,
+            output=tmp_path / "generated",
+            skill_root=tmp_path / "skills",
+        )
+
+
+def test_run_replaces_review_for_an_older_renderer(tmp_path: Path) -> None:
+    workspace, run, author = _authored_workspace(tmp_path)
+    digest, _packet = reconstruct_review_snapshot(workspace, expected_author_task_id=author.id)
+    depth = workspace.analysis_depth_contract()
+    assert depth is not None
+    legacy = workspace.ensure_work_item(
+        run_id=run.id,
+        role=WorkRole.REVIEW,
+        scope={
+            "kind": "independent-review",
+            "author_task_id": author.id,
+            "renderer_contract_version": COURSE_SKILL_RENDERER_CONTRACT_VERSION - 1,
+            "repair_cycle": 0,
+            "reviewed_snapshot_digest": digest,
+            "analysis_depth_contract_digest": stable_hash(depth.model_dump(mode="json"), length=64),
+        },
+        persona_hint="Independent reviewer",
+        packet={},
+        result_schema=ReviewResult.model_json_schema(mode="validation"),
+        dependencies=[author.id],
+        snapshot_digest=run.snapshot_digest,
+    )
+    envelope = advance_run(
+        sources=[],
+        workspace_path=workspace.root,
+        settings=Settings(cache_root=tmp_path),
+        host=SkillHost.CODEX,
+        output=tmp_path / "generated",
+        skill_root=tmp_path / "skills",
+    )
+    [action] = envelope.actions
+    assert action.role == "review"
+    assert action.task_id != legacy.id
+    current = workspace.get_work_item(action.task_id)
+    assert current.scope["renderer_contract_version"] == COURSE_SKILL_RENDERER_CONTRACT_VERSION
 
 
 def _review_result(

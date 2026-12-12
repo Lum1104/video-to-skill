@@ -1,5 +1,3 @@
-"""Engine-owned, sanitized provenance for deterministic tool executions."""
-
 from __future__ import annotations
 
 import importlib.metadata
@@ -268,10 +266,10 @@ def _sanitize_text(value: str, *, workspace_root: Path) -> str:
         raise ValueError(f"tool-run strings cannot exceed {MAX_SANITIZE_STRING_CHARS} characters")
     if value.startswith("~") and re.match(r"^~(?:[^/\s]*)/", value):
         return "<external-path>"
-    if _WINDOWS_ABSOLUTE_RE.match(value):
-        return "<external-path>"
     if Path(value).is_absolute():
         return _safe_workspace_path(Path(value), workspace_root)
+    if _WINDOWS_ABSOLUTE_RE.match(value):
+        return "<external-path>"
     if opaque_match := _OPAQUE_URI_RE.match(value):
         if "://" in value:
             return _sanitize_uri(value)

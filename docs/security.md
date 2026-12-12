@@ -22,6 +22,10 @@ Baseline extracted frames are capped at 3840×2160 and 4,194,304 pixels; dense i
 
 FFmpeg and yt-dlp process adversarial external content. Keep them patched and run untrusted large-scale jobs in an OS/container boundary with filesystem, CPU, memory, network, and disk quotas.
 
+Workspace records, edition state, tool-run exports, and evidence bundles use directory handles for filesystem traversal. POSIX opens each component with `O_NOFOLLOW`. Windows opens native handles with `FILE_FLAG_OPEN_REPARSE_POINT`, rejects reparse points including junctions, and holds parent directories without delete sharing during each operation. Windows child names also reject alternate data streams and reserved device names. File publication remains atomic and supports exclusive creation on both platforms.
+
+Windows files created through these handles receive a protected DACL that grants access only to the current user, before content is written. Evidence-bundle export also reapplies this protection when reusing an identical existing archive. The engine reads back the native permissions and fails if the filesystem does not enforce them. POSIX bundle files use mode `0600`.
+
 ## Credentials
 
 Platform cookies and provider keys are opt-in. Prefer environment variables and a dedicated browser profile. Browser cookies are decrypted once per engine invocation into an ephemeral jar; concurrent download workers receive isolated copies so yt-dlp cannot race while updating the file. Those jars are never part of the evidence workspace or generated Skill and are removed when the authentication session closes. A user-provided cookie file is snapshotted for the run and never modified in place. Sanitized tool records may retain the name of a credential-bearing option but always replace its value; the exporter also strips URL queries and external absolute paths. Do not pass cookies, workspaces, or debug logs to third parties before reviewing them.

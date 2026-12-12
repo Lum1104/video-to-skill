@@ -1,10 +1,3 @@
-"""Deterministic rendering for the shareable course-skill layer.
-
-The host agent performs semantic synthesis and produces a ``CourseSkillBlueprint``.
-This module turns that bounded, evidence-linked blueprint into a portable skill
-package. Raw media and the extraction workspace are deliberately out of scope.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -35,7 +28,7 @@ if TYPE_CHECKING:
     from video_to_skill.workspace import Workspace
 
 COURSE_SKILL_MARKER = "<!-- video-to-skill:course-skill:v2 -->"
-COURSE_SKILL_RENDERER_CONTRACT_VERSION = 2
+COURSE_SKILL_RENDERER_CONTRACT_VERSION = 3
 _SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _MARKDOWN_TARGET_RE = re.compile(r"!?\[[^\]]*]\(([^)]+)\)")
 _ROOT_ARTIFACTS = {
@@ -1405,7 +1398,7 @@ def render_course_skill_markdown(blueprint: CourseSkillBlueprint) -> str:
     capability = blueprint.capability_profile
     lines = [
         "---",
-        f"name: {blueprint.name}",
+        f"name: {json.dumps(blueprint.name)}",
         f"description: {json.dumps(blueprint.description, ensure_ascii=False)}",
         "---",
         COURSE_SKILL_MARKER,

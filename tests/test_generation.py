@@ -307,10 +307,11 @@ def test_renderer_contract_version_is_part_of_build_identity(
     assert course_skill_build_id(blueprint) != current
 
 
-def test_rendered_course_skill_is_teaching_first_and_valid(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["transition-course", "yes", "123"])
+def test_rendered_course_skill_is_teaching_first_and_valid(tmp_path: Path, name: str) -> None:
     target = render_course_skill_package(
-        _blueprint(),
-        tmp_path / "skills" / "transition-course",
+        _blueprint().model_copy(update={"name": name}),
+        tmp_path / "skills" / name,
         workspace_root=tmp_path / "workspace",
     )
 

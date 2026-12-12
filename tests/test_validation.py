@@ -1,7 +1,36 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from video_to_skill.validation import validate_skill
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("bom", ["", "\ufeff"])
+def test_yaml_frontmatter_supports_platform_newlines_and_folded_text(
+    tmp_path: Path,
+    newline: str,
+    bom: str,
+) -> None:
+    root = tmp_path / "demo-skill"
+    _valid_skill(root)
+    text = (
+        "---\nname: demo-skill\ndescription: >-\n"
+        "  Apply and learn\n  the demonstrated workflow.\n---\n\n# Demo\n"
+    )
+    (root / "SKILL.md").write_bytes((bom + text.replace("\n", newline)).encode("utf-8"))
+    assert validate_skill(root, run_official=False).valid
+
+
+@pytest.mark.parametrize("header", ["name: [", "name: 42\ndescription: demo"])
+def test_invalid_yaml_frontmatter_is_reported(tmp_path: Path, header: str) -> None:
+    root = tmp_path / "demo-skill"
+    _valid_skill(root)
+    (root / "SKILL.md").write_text(f"---\n{header}\n---\n# Demo\n", encoding="utf-8")
+    report = validate_skill(root, run_official=False)
+    assert not report.valid
+    assert any(issue.code == "invalid-frontmatter" for issue in report.issues)
 
 
 def _valid_skill(root: Path) -> None:

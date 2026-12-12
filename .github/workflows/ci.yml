@@ -20,20 +20,34 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy
+      - run: mypy --platform win32
       - run: agentskills validate "$GITHUB_WORKSPACE"
 
   test:
+    env:
+      PYTHONUTF8: "1"
     strategy:
       fail-fast: false
       matrix:
         python: ["3.11", "3.12", "3.13"]
-    runs-on: ubuntu-latest
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - name: Prepare test workspace
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.video-to-skill/ci-tmp"
+          echo "TMPDIR=$GITHUB_WORKSPACE/.video-to-skill/ci-tmp" >> "$GITHUB_ENV"
+          echo "TEMP=$GITHUB_WORKSPACE/.video-to-skill/ci-tmp" >> "$GITHUB_ENV"
+          echo "TMP=$GITHUB_WORKSPACE/.video-to-skill/ci-tmp" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
           cache: pip
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        if: runner.os == 'Linux'
+      - run: choco install ffmpeg --no-progress -y
+        if: runner.os == 'Windows'
       - run: pip install -e ".[dev]"
-      - run: pytest --cov=video_to_skill --cov-report=term-missing
+      - run: pytest --basetemp=.video-to-skill/pytest --cov=video_to_skill --cov-report=term-missing

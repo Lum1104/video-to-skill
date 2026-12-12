@@ -1,10 +1,9 @@
-"""Workspace-centered Author task planning and result acceptance."""
-
 from __future__ import annotations
 
 import json
 import posixpath
 import re
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -19,6 +18,7 @@ from video_to_skill.artifact_language import (
     load_artifact_language_contract,
     load_artifact_language_declaration,
 )
+from video_to_skill.compiler import validate_authored_blueprint
 from video_to_skill.curriculum import (
     load_canonical_curriculum_plan,
     load_canonical_curriculum_selection,
@@ -26,7 +26,13 @@ from video_to_skill.curriculum import (
 from video_to_skill.decompose import SkillCandidate, scoped_skill_candidate
 from video_to_skill.editions import validate_edition_author_identity
 from video_to_skill.errors import ProcessingError
-from video_to_skill.generation import CapabilityLevel, CourseAsset, SemanticUnit, SkillMode
+from video_to_skill.generation import (
+    CapabilityLevel,
+    CourseAsset,
+    SemanticRelation,
+    SemanticUnit,
+    SkillMode,
+)
 from video_to_skill.orchestration import (
     AFFORDANCE_CATALOG,
     AuthorResult,
@@ -407,6 +413,7 @@ def _validate_author_result(
     )
     units = _load_semantic_units(workspace)
     skill_id = task.scope.get("skill_id")
+    scoped_units = False
     if isinstance(skill_id, str):
         scoped_skill = scoped_skill_candidate(workspace, skill_id)
         if scoped_skill is not None:
@@ -416,6 +423,7 @@ def _validate_author_result(
                 )
             allowed_ids = set(scoped_skill.semantic_unit_ids)
             units = [unit for unit in units if unit.id in allowed_ids]
+            scoped_units = True
     known_units = {unit.id for unit in units}
     units_by_id = {unit.id: unit for unit in units}
     sources = {source.id: source for source in workspace.list_sources()}
@@ -531,9 +539,49 @@ def _validate_author_result(
                 raise ProcessingError(
                     f"Artifact {artifact_path} does not link selected visual asset {selected.path}"
                 )
-    # A first Author over analyze-only evidence may establish the shared logical
-    # identity family. Do so only after every structural and grounding check above
-    # succeeds, so an otherwise invalid submission cannot win that CAS.
+    relations_path, relations_digest = _canonical_path(workspace, "semantic-relations")
+    relations_payload = Workspace(workspace.root).read_file_bytes(workspace.root / relations_path)
+    if sha256(relations_payload).hexdigest() != relations_digest:
+        raise ProcessingError("Canonical semantic relations failed their digest check")
+    relations = [SemanticRelation.model_validate(item) for item in json.loads(relations_payload)]
+    validate_authored_blueprint(
+        workspace,
+        course=result.model_dump(
+            include={
+                "name",
+                "title",
+                "description",
+                "scope",
+                "artifact_language",
+                "interaction",
+                "capability_profile",
+                "curriculum",
+                "prerequisites",
+                "core_principles",
+                "claims",
+                "limitations",
+            }
+        ),
+        semantic_units=units,
+        semantic_relations=(
+            [
+                relation
+                for relation in relations
+                if relation.from_unit_id in known_units and relation.to_unit_id in known_units
+            ]
+            if scoped_units
+            else relations
+        ),
+        artifacts=[
+            {
+                **artifact.model_dump(exclude={"draft_path", "draft_sha256", "affordance_ids"}),
+                "content": draft_content_by_path[artifact.path],
+            }
+            for artifact in result.artifacts
+        ],
+        assets=_course_assets(workspace, result),
+    )
+    # 完成编译校验后才允许建立共享身份基线。
     identity_baseline = validate_edition_author_identity(
         workspace,
         name=result.name,

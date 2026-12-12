@@ -1,5 +1,3 @@
-"""Source inspection and materialization for local, YouTube, and Bilibili media."""
-
 from __future__ import annotations
 
 import ipaddress
@@ -640,34 +638,53 @@ class YtDlpSourceAdapter(SourceAdapter):
         if not available:
             return []
         requested_lower = requested.lower()
-        candidates: list[CaptionTrack] = []
         if requested_lower != "auto":
-            candidates.extend(
+            matches = [
                 track
                 for track in available
                 if track.language.lower() == requested_lower
                 or track.language.lower().startswith(f"{requested_lower}-")
+            ]
+            if matches:
+                selected = min(
+                    matches,
+                    key=lambda track: (
+                        track.automatic,
+                        not track.language.lower().endswith("-orig"),
+                        track.language.lower() != requested_lower,
+                    ),
+                )
+                return [selected.language]
+            languages = ", ".join(sorted({track.language for track in available}))
+            raise SourceError(
+                f"Requested caption language {requested!r} is unavailable for {source.id}. "
+                f"Available caption languages: {languages}"
             )
-        if source.language:
-            candidates.extend(
-                track
-                for track in available
-                if track.language.lower().startswith(source.language.lower())
-            )
-        platform_default = "zh" if self.platform == SourcePlatform.BILIBILI else "en"
-        candidates.extend(
-            track for track in available if track.language.startswith(platform_default)
-        )
-        candidates.extend(track for track in available if track.language.startswith("en"))
-        candidates.extend(track for track in available if track.language.startswith("zh"))
-        candidates.extend(available)
-        unique: list[CaptionTrack] = []
-        seen: set[str] = set()
-        for track in sorted(candidates, key=lambda item: item.automatic):
-            if track.language not in seen:
-                unique.append(track)
-                seen.add(track.language)
-        return [track.language for track in unique[:2]]
+
+        # 自动选择一份字幕并保留原始语言。避免请求重复的自动翻译轨道。
+        original = [track for track in available if track.language.lower().endswith("-orig")]
+        preferences = [
+            source.language,
+            "zh" if self.platform == SourcePlatform.BILIBILI else "en",
+            "en",
+            "zh",
+        ]
+        for language in preferences:
+            if language:
+                matches = [
+                    track
+                    for track in available
+                    if track.language.lower() == language.lower()
+                    or track.language.lower().startswith(f"{language.lower()}-")
+                ]
+                manual = [track for track in matches if not track.automatic]
+                if manual:
+                    return [manual[0].language]
+                if original:
+                    return [original[0].language]
+                if matches:
+                    return [matches[0].language]
+        return [(original or available)[0].language]
 
     def materialize(
         self,

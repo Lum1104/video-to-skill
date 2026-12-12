@@ -14,11 +14,13 @@ from video_to_skill.author import (
     plan_author_task,
     submit_author_result,
 )
+from video_to_skill.compiler import assemble_workspace_blueprint
 from video_to_skill.config import Settings
 from video_to_skill.curriculum import plan_curriculum_task, submit_curriculum_plan_result
-from video_to_skill.errors import ProcessingError
+from video_to_skill.errors import AuthorCompilationError, ProcessingError
 from video_to_skill.generation import (
     CapabilityProfile,
+    CorePrinciple,
     CourseInteraction,
     CourseSkillClaim,
     CurriculumDesign,
@@ -400,6 +402,58 @@ def test_author_task_persists_affordance_ledger_and_draft(tmp_path: Path) -> Non
         .read_text(encoding="utf-8")
         .startswith("# Evidence-Updated Conviction")
     )
+
+
+@pytest.mark.parametrize("failure", ["core-principle", "empty-draft", "ungrounded-artifact"])
+def test_uncompilable_submission_keeps_lease_and_accepts_correction(
+    tmp_path: Path, failure: str
+) -> None:
+    workspace, analyze_task = _analyzed_workspace(tmp_path)
+    run = workspace.create_analysis_run(analyze_task.snapshot_digest)
+    task = _plan_course_author_task(workspace, run, analyze_task)
+    lease = workspace.lease_work_item(task.id, owner="codex")
+    draft = lease.output_directory / "course.md"
+    draft.write_text("" if failure == "empty-draft" else "# Grounded guidance\n", encoding="utf-8")
+    result = _author_result(task, lease.token, draft)
+    if failure == "core-principle":
+        result.core_principles = [
+            CorePrinciple(claim_id="claim-conviction", text="Update beliefs with evidence.")
+        ]
+    elif failure == "ungrounded-artifact":
+        result.claims[0].file = "SKILL.md"
+    result_path = lease.output_directory / "result.json"
+    atomic_write_json(result_path, result)
+    heads = workspace.canonical_record("course")
+    with pytest.raises(AuthorCompilationError):
+        submit_author_result(workspace, task.id, result_path)
+    assert workspace.get_work_item(task.id).state == WorkState.LEASED
+    assert workspace.canonical_record("course") == heads
+    assert workspace.canonical_record("artifact-draft", "artifact-course") is None
+    draft.write_text("# Grounded guidance\n", encoding="utf-8")
+    atomic_write_json(result_path, _author_result(task, lease.token, draft))
+    assert submit_author_result(workspace, task.id, result_path).state == WorkState.COMPLETE
+    assert assemble_workspace_blueprint(workspace).blueprint.name == "evidence-updated-conviction"
+
+
+@pytest.mark.parametrize("path", ["drafts/course.md", r"drafts\course.md"])
+def test_author_draft_paths_normalize_platform_separators(path: str) -> None:
+    assert ArtifactDraftSpec.safe_draft_path(path) == "drafts/course.md"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../course.md",
+        r"drafts\..\course.md",
+        r"C:\course.md",
+        "C:course.md",
+        r"\\server\share\course.md",
+        "drafts/course:hidden.md",
+    ],
+)
+def test_author_draft_paths_reject_namespace_escapes(path: str) -> None:
+    with pytest.raises(ValueError, match="safe task-output-relative"):
+        ArtifactDraftSpec.safe_draft_path(path)
 
 
 def test_author_accepts_the_validated_draft_snapshot_if_path_is_replaced(
