@@ -1,5 +1,3 @@
-"""Generated Agent Skill validation and shareability scanning."""
-
 from __future__ import annotations
 
 import hashlib
@@ -10,6 +8,9 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse, urlsplit
 
+import frontmatter
+import yaml
+from frontmatter.default_handlers import YAMLHandler
 from pydantic import BaseModel, ConfigDict, Field
 
 from video_to_skill.codecheck import check_markdown_code
@@ -187,19 +188,9 @@ _NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _EVIDENCE_MODALITIES = {"speech", "visual", "ocr", "metadata", "temporal"}
 
 
-def _frontmatter(markdown: str) -> dict[str, str]:
-    if not markdown.startswith("---\n"):
-        return {}
-    end = markdown.find("\n---", 4)
-    if end < 0:
-        return {}
-    values: dict[str, str] = {}
-    for line in markdown[4:end].splitlines():
-        if ":" not in line:
-            continue
-        key, value = line.split(":", 1)
-        values[key.strip()] = value.strip().strip("\"'")
-    return values
+def _frontmatter(markdown: str) -> dict[str, object]:
+    metadata, _content = frontmatter.parse(markdown.lstrip("\ufeff"), handler=YAMLHandler())
+    return metadata
 
 
 def _relative_links(markdown: str) -> list[str]:
@@ -975,9 +966,21 @@ def validate_skill(
             skill_path,
         )
         return report
-    metadata = _frontmatter(skill_text)
+    try:
+        metadata = _frontmatter(skill_text)
+    except yaml.YAMLError:
+        report.add("error", "invalid-frontmatter", "Frontmatter must be valid YAML.", skill_path)
+        return report
     name = metadata.get("name", "")
     description = metadata.get("description", "")
+    if not isinstance(name, str) or not isinstance(description, str):
+        report.add(
+            "error",
+            "invalid-frontmatter",
+            "Frontmatter name and description must be strings.",
+            skill_path,
+        )
+        return report
     if not _NAME_RE.fullmatch(name):
         report.add(
             "error",

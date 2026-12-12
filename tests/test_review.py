@@ -12,6 +12,7 @@ from video_to_skill.compiler import assemble_workspace_blueprint
 from video_to_skill.config import Settings
 from video_to_skill.coordinator import advance_run, submit_workspace_result
 from video_to_skill.errors import ProcessingError
+from video_to_skill.generation import COURSE_SKILL_RENDERER_CONTRACT_VERSION
 from video_to_skill.installation import SkillHost
 from video_to_skill.models import (
     ObservationProducer,
@@ -28,7 +29,8 @@ from video_to_skill.review import (
     plan_review_task,
     submit_review_result,
 )
-from video_to_skill.utils import atomic_write_json
+from video_to_skill.review_contract import reconstruct_review_snapshot
+from video_to_skill.utils import atomic_write_json, stable_hash
 from video_to_skill.work import AnalysisRun, WorkItem, WorkRole, WorkState
 from video_to_skill.workspace import Workspace
 
@@ -138,6 +140,43 @@ def test_run_does_not_repair_corrupt_canonical_data(tmp_path: Path) -> None:
             output=tmp_path / "generated",
             skill_root=tmp_path / "skills",
         )
+
+
+def test_run_replaces_review_for_an_older_renderer(tmp_path: Path) -> None:
+    workspace, run, author = _authored_workspace(tmp_path)
+    digest, _packet = reconstruct_review_snapshot(workspace, expected_author_task_id=author.id)
+    depth = workspace.analysis_depth_contract()
+    assert depth is not None
+    legacy = workspace.ensure_work_item(
+        run_id=run.id,
+        role=WorkRole.REVIEW,
+        scope={
+            "kind": "independent-review",
+            "author_task_id": author.id,
+            "renderer_contract_version": COURSE_SKILL_RENDERER_CONTRACT_VERSION - 1,
+            "repair_cycle": 0,
+            "reviewed_snapshot_digest": digest,
+            "analysis_depth_contract_digest": stable_hash(depth.model_dump(mode="json"), length=64),
+        },
+        persona_hint="Independent reviewer",
+        packet={},
+        result_schema=ReviewResult.model_json_schema(mode="validation"),
+        dependencies=[author.id],
+        snapshot_digest=run.snapshot_digest,
+    )
+    envelope = advance_run(
+        sources=[],
+        workspace_path=workspace.root,
+        settings=Settings(cache_root=tmp_path),
+        host=SkillHost.CODEX,
+        output=tmp_path / "generated",
+        skill_root=tmp_path / "skills",
+    )
+    [action] = envelope.actions
+    assert action.role == "review"
+    assert action.task_id != legacy.id
+    current = workspace.get_work_item(action.task_id)
+    assert current.scope["renderer_contract_version"] == COURSE_SKILL_RENDERER_CONTRACT_VERSION
 
 
 def _review_result(

@@ -1,5 +1,3 @@
-"""Strict result contracts for workspace-centered agent reasoning."""
-
 from __future__ import annotations
 
 import re
@@ -384,8 +382,8 @@ class ArtifactDraftSpec(OrchestrationModel):
     @field_validator("draft_path")
     @classmethod
     def safe_draft_path(cls, value: str) -> str:
-        path = PurePosixPath(value.strip())
-        if path.is_absolute() or ".." in path.parts or "\\" in value or path.suffix != ".md":
+        path = PurePosixPath(value.strip().replace("\\", "/"))
+        if path.is_absolute() or ".." in path.parts or ":" in value or path.suffix != ".md":
             raise ValueError("draft path must be a safe task-output-relative Markdown path")
         return path.as_posix()
 

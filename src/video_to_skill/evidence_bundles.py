@@ -10,7 +10,7 @@ import struct
 import tempfile
 import zipfile
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from hashlib import sha256
@@ -941,7 +941,11 @@ def _canonical_path_allowed(workspace: Workspace, relative: Path) -> bool:
 def _build_archival_database(workspace: Workspace, snapshot: Path) -> None:
     base = Workspace.open(workspace.root)
     try:
-        with base.connect() as source, sqlite3.connect(snapshot) as destination:
+        with (
+            base.connect() as source,
+            closing(sqlite3.connect(snapshot)) as destination,
+            destination,
+        ):
             source.execute("BEGIN")
             destination.execute("PRAGMA secure_delete = ON")
             destination.executescript(_ARCHIVAL_DB_SCHEMA)
@@ -1641,7 +1645,7 @@ def _verify_archival_database(
             while chunk := source.read(_CHUNK_SIZE):
                 output.write(chunk)
         try:
-            with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as connection:
+            with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as connection:
                 connection.row_factory = sqlite3.Row
                 integrity = connection.execute("PRAGMA integrity_check").fetchall()
                 if [str(row[0]) for row in integrity] != ["ok"]:

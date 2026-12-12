@@ -8,6 +8,7 @@ import stat
 import struct
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -524,7 +525,7 @@ def test_archival_bundle_omits_operational_authority_and_sanitizes_retained_evid
 
         database_copy = tmp_path / "archival-evidence.sqlite3"
         database_copy.write_bytes(archive.read("workspace/evidence.sqlite3"))
-    with sqlite3.connect(database_copy) as connection:
+    with closing(sqlite3.connect(database_copy)) as connection, connection:
         assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         tables = {
             row[0]
@@ -583,7 +584,7 @@ def test_verifier_rejects_checksummed_non_sqlite_archival_database(tmp_path: Pat
 
 def test_verifier_rejects_checksummed_database_with_operational_schema(tmp_path: Path) -> None:
     forged_database = tmp_path / "forged-operational.sqlite3"
-    with sqlite3.connect(forged_database) as connection:
+    with closing(sqlite3.connect(forged_database)) as connection, connection:
         connection.execute(
             "CREATE TABLE work_items(scope_json TEXT, persona_hint TEXT, "
             "packet_digest TEXT, failure_reason TEXT)"
@@ -634,7 +635,7 @@ def test_verifier_rejects_forbidden_source_metadata_in_valid_database(tmp_path: 
     forged_database = tmp_path / "forged-source.sqlite3"
     with zipfile.ZipFile(original) as archive:
         forged_database.write_bytes(archive.read("workspace/evidence.sqlite3"))
-    with sqlite3.connect(forged_database) as connection:
+    with closing(sqlite3.connect(forged_database)) as connection, connection:
         raw = connection.execute(
             "SELECT descriptor_json FROM sources WHERE id='source-one'"
         ).fetchone()
@@ -731,7 +732,7 @@ def test_verifier_rejects_typed_evidence_scalar_mismatch(
         forged_database.write_bytes(archive.read("workspace/evidence.sqlite3"))
         source_lineage = _manifest(archive)["source_lineage"]
     assert isinstance(source_lineage, list)
-    with sqlite3.connect(forged_database) as connection:
+    with closing(sqlite3.connect(forged_database)) as connection, connection:
         connection.execute(f"UPDATE {table} SET {column}=?", (bad_value,))
     records = _archival_records()
     records["workspace/evidence.sqlite3"] = (

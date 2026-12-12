@@ -55,7 +55,7 @@ from video_to_skill.editions import (
     public_edition_lineage,
 )
 from video_to_skill.errors import AuthorCompilationError, ProcessingError
-from video_to_skill.generation import CurriculumDesign
+from video_to_skill.generation import COURSE_SKILL_RENDERER_CONTRACT_VERSION, CurriculumDesign
 from video_to_skill.installation import SkillHost, host_invocation_prefix, host_skill_root
 from video_to_skill.models import AnalysisDepthContract
 from video_to_skill.orchestration import (
@@ -533,6 +533,8 @@ def _advance_multi_skill_pack(
                 scope_value=author_task.id,
             )
             if item.scope.get("kind") == "independent-review"
+            and item.scope.get("renderer_contract_version")
+            == COURSE_SKILL_RENDERER_CONTRACT_VERSION
             and item.scope.get("repair_cycle") == repair_cycle
             and item.scope.get("analysis_depth_contract_digest") == current_analysis_depth_digest
             and item.scope.get("reviewed_snapshot_digest") == current_reviewed_snapshot_digest
@@ -1559,6 +1561,8 @@ def advance_run(
                 scope_value=author_task.id,
             )
             if item.scope.get("kind") == "independent-review"
+            and item.scope.get("renderer_contract_version")
+            == COURSE_SKILL_RENDERER_CONTRACT_VERSION
             and item.scope.get("author_task_id") == author_task.id
             and item.scope.get("repair_cycle") == repair_cycle
             and item.scope.get("analysis_depth_contract_digest") == current_analysis_depth_digest

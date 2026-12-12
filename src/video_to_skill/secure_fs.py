@@ -81,12 +81,18 @@ def _windows_open(path: Path, *, access: int, creation: int, directory: bool) ->
 
 
 def _child(directory: WindowsDirectory, name: str | Path) -> Path:
+    if sys.platform != "win32":
+        raise NotImplementedError("Windows handles require Windows")
     component = str(name)
+    if sys.version_info >= (3, 13):
+        reserved = os.path.isreserved(component)
+    else:
+        reserved = Path(component).is_reserved()
     if (
         component in {"", ".", ".."}
         or any(character in component for character in "/\\:")
         or component.endswith((".", " "))
-        or Path(component).is_reserved()
+        or reserved
     ):
         raise OSError(errno.EINVAL, "Invalid directory child", component)
     return directory.path / component
@@ -100,7 +106,7 @@ def open_directory(path: str | Path, *, dir_fd: Directory | None = None) -> Dire
     absolute = _child(dir_fd, path) if dir_fd is not None else Path(os.path.abspath(path))
     return WindowsDirectory(
         absolute,
-        _windows_open(absolute, access=0x80, creation=3, directory=True),
+        _windows_open(absolute, access=0x80000000, creation=3, directory=True),
     )
 
 

@@ -435,6 +435,27 @@ def test_uncompilable_submission_keeps_lease_and_accepts_correction(
     assert assemble_workspace_blueprint(workspace).blueprint.name == "evidence-updated-conviction"
 
 
+@pytest.mark.parametrize("path", ["drafts/course.md", r"drafts\course.md"])
+def test_author_draft_paths_normalize_platform_separators(path: str) -> None:
+    assert ArtifactDraftSpec.safe_draft_path(path) == "drafts/course.md"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../course.md",
+        r"drafts\..\course.md",
+        r"C:\course.md",
+        "C:course.md",
+        r"\\server\share\course.md",
+        "drafts/course:hidden.md",
+    ],
+)
+def test_author_draft_paths_reject_namespace_escapes(path: str) -> None:
+    with pytest.raises(ValueError, match="safe task-output-relative"):
+        ArtifactDraftSpec.safe_draft_path(path)
+
+
 def test_author_accepts_the_validated_draft_snapshot_if_path_is_replaced(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
