@@ -9,7 +9,13 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 
 from video_to_skill.errors import ProcessingError
 from video_to_skill.url_security import has_sensitive_url_parameters
-from video_to_skill.utils import redact
+
+CREDENTIAL = re.compile(
+    r"\b(?:authorization|api[_-]?key|token|cookie|password)\b[\"']*\s*[:=]\s*\S+"
+    r"|\bBearer\s+[A-Za-z0-9._~+/-]+=*"
+    r"|\b(?:sk-|gh[pousr]_)[A-Za-z0-9_-]{16,}\b",
+    re.IGNORECASE,
+)
 
 
 def clean_text(value: str) -> str:
@@ -17,7 +23,7 @@ def clean_text(value: str) -> str:
         raise ValueError("Text must not be empty")
     if any(unicodedata.category(char) in {"Cc", "Cf"} and char not in "\n\t" for char in value):
         raise ValueError("Text contains control characters")
-    if redact(value) != value:
+    if CREDENTIAL.search(value):
         raise ValueError("Text contains credential-like values")
     for url in re.findall(r"https?://[^\s<>\"]+", value):
         parsed = urlsplit(url)

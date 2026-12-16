@@ -76,6 +76,15 @@ class FastStore:
         matches.sort(key=lambda item: (item[0], item[1].created_at), reverse=True)
         return [lesson for _, lesson in matches[:limit]]
 
+    def replace_requests(self, original_id: str, refined_id: str) -> None:
+        directory = self.root / "requests"
+        if directory.exists():
+            self.workspace.ensure_directory(directory)
+        for path in directory.glob("*.json"):
+            request = self.read("requests", path.stem)
+            if request["lesson_id"] == original_id:
+                self.write("requests", path.stem, {**request, "lesson_id": refined_id})
+
     @staticmethod
     def key(value: object) -> str:
         return stable_hash({"fast_schema": 1, "value": value})

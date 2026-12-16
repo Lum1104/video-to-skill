@@ -6,14 +6,16 @@ import re
 import shutil
 import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from functools import wraps
+from typing import Any, ParamSpec, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
 import webvtt
 
-from video_to_skill.errors import ProcessingError
+from video_to_skill.errors import ProcessingError, VideoToSkillError
 from video_to_skill.fast_models import (
     Cue,
     Tutorial,
@@ -30,6 +32,21 @@ ACTION_WORDS = re.compile(
     r"switch|change|hold|release|save|render|undo)\b|点击|按下|选择|打开|拖动|设置|输入|添加|连接|切换|撤销",
     re.IGNORECASE,
 )
+
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+def candidate_result(function: Callable[P, T]) -> Callable[P, T | None]:
+    @wraps(function)
+    def evaluate(*args: P.args, **kwargs: P.kwargs) -> T | None:
+        try:
+            return function(*args, **kwargs)
+        except (VideoToSkillError, httpx.RequestError, ValueError):
+            # 无法取得或验证当前候选的依据时, 排除当前候选。
+            return None
+
+    return evaluate
 
 
 def ytdlp(arguments: list[str], *, timeout: int = 60) -> str:
@@ -95,8 +112,8 @@ def rank_metadata(query: str, data: dict[str, Any], language: str) -> Tutorial |
     if not isinstance(duration, (int, float)) or not 20 <= duration <= 7200:
         return None
     title = str(data.get("title", ""))
-    versions = set(re.findall(r"\b\d+\.\d+\b", query))
-    title_versions = set(re.findall(r"\b\d+\.\d+\b", title))
+    versions = requested_versions(query)
+    title_versions = requested_versions(title)
     if versions and title_versions and not versions <= title_versions:
         return None
     query_terms = terms(query)
@@ -153,6 +170,17 @@ def rank_metadata(query: str, data: dict[str, Any], language: str) -> Tutorial |
         chapters=chapters,
         score=score,
         reasons=reasons,
+    )
+
+
+def requested_versions(text: str) -> set[str]:
+    # 软件名后的版本以及显式版本标记参与筛选, 操作参数保留为普通查询内容。
+    return set(
+        re.findall(
+            r"(?:^\s*[\w+-]+\s+|\bversion\s+|\bv\s*)(\d+(?:\.\d+)+)\b",
+            text,
+            re.IGNORECASE,
+        )
     )
 
 
@@ -320,6 +348,7 @@ class TutorialSearch:
             }.values()
         )
 
+        @candidate_result
         def inspect(entry: dict[str, Any]) -> Tutorial | None:
             data = self._metadata(f"https://www.youtube.com/watch?v={entry['id']}")
             candidate = rank_metadata(query, data, language)
@@ -333,11 +362,10 @@ class TutorialSearch:
             key=lambda entry: len(terms(query) & terms(str(entry.get("title", "")))), reverse=True
         )
         with ThreadPoolExecutor(max_workers=2) as workers:
-            candidates = [
-                item for item in workers.map(inspect, entries[: max(3, limit)]) if item is not None
-            ]
+            candidates = [item for item in workers.map(inspect, entries[:8]) if item is not None]
         candidates.sort(key=lambda item: (-item.score, item.video_id))
 
+        @candidate_result
         def assess(item: Tutorial) -> Tutorial | None:
             cues = self.captions(item, refresh=refresh)
             score, reason = caption_score(cues, item.duration)
@@ -348,7 +376,7 @@ class TutorialSearch:
             )
 
         with ThreadPoolExecutor(max_workers=3) as workers:
-            assessed = [item for item in workers.map(assess, candidates[:5]) if item is not None]
+            assessed = [item for item in workers.map(assess, candidates) if item is not None]
         # 近似相同的质量分数优先选择更短的视频, 避免字幕覆盖率的小数误差决定结果。
         assessed.sort(key=lambda item: (-round(item.score, 1), item.duration, item.video_id))
         # 质量阈值拒绝空洞字幕, 返回结果均已实际读取字幕。

@@ -1,9 +1,11 @@
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import frontmatter
@@ -18,7 +20,15 @@ from video_to_skill.cli import app
 from video_to_skill.errors import ProcessingError
 from video_to_skill.fast_helper import install_helper_skill
 from video_to_skill.fast_learn import SHORTCUT, FastLearner, excerpt_draft, select_evidence
-from video_to_skill.fast_models import Cue, Draft, Lesson, Tutorial, normalize_query, youtube_url
+from video_to_skill.fast_models import (
+    Cue,
+    Draft,
+    Lesson,
+    Tutorial,
+    clean_text,
+    normalize_query,
+    youtube_url,
+)
 from video_to_skill.fast_output import (
     action_heading,
     capture_frame,
@@ -32,6 +42,7 @@ from video_to_skill.fast_output import (
 from video_to_skill.fast_store import FastStore
 from video_to_skill.tutorial_search import (
     TutorialSearch,
+    candidate_result,
     caption_score,
     caption_url,
     parse_vtt,
@@ -229,6 +240,108 @@ def test_caption_scoring_does_not_double_count_overlap() -> None:
     assert score < 22
 
 
+def test_candidate_caption_failures_preserve_valid_results() -> None:
+    contents = ["invalid header", "WEBVTT\n", CAPTIONS]
+    evaluate = candidate_result(parse_vtt)
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        results = list(workers.map(evaluate, contents, [60] * len(contents)))
+    assert results[:2] == [None, None]
+    assert results[2] == parse_vtt(CAPTIONS, 60)
+
+
+def test_candidate_metadata_failures_preserve_valid_results(tutorial: Tutorial) -> None:
+    evaluate = candidate_result(Tutorial.model_validate_json)
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        results = list(workers.map(evaluate, ["invalid json", "{}", tutorial.model_dump_json()]))
+    assert results == [None, None, tutorial]
+
+
+def test_candidate_boundary_preserves_programming_errors() -> None:
+    evaluate = candidate_result(caption_score)
+    with pytest.raises(ZeroDivisionError):
+        evaluate([], 0)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["search", "Blender", "--language", "!"],
+        ["learn", "Blender", "--url", "https://example.com/video"],
+        ["recall", "ab"],
+        ["hud", "f" * 32, "--headless", "--no-frames"],
+        ["save", "f" * 32, "--host", "codex"],
+    ],
+)
+def test_fast_commands_report_expected_errors(store: FastStore, arguments: list[str]) -> None:
+    result = CliRunner().invoke(app, [*arguments, "--cache", str(store.root)])
+    assert result.exit_code == 2
+    assert "ERROR:" in result.stderr
+    assert "Traceback" not in result.output
+
+
+@pytest.mark.parametrize("content", ["not json", '{"steps": []}'])
+def test_save_reports_invalid_drafts(
+    store: FastStore, lesson: Lesson, tmp_path: Path, content: str
+) -> None:
+    draft = tmp_path / "draft.json"
+    draft.write_text(content, encoding="utf-8")
+    result = CliRunner().invoke(
+        app,
+        ["save", lesson.id, "--host", "codex", "--cache", str(store.root), "--draft", str(draft)],
+    )
+    assert result.exit_code == 2
+    assert "ERROR:" in result.stderr
+    assert "Traceback" not in result.output
+
+
+@pytest.mark.parametrize(
+    "query,title,accepted",
+    [
+        ("Blender 4.3 glass roughness 0.1", "Blender 4.3 glass roughness tutorial", True),
+        ("Blender 4.3 glass roughness 0.1", "Blender 4.2 glass roughness tutorial", False),
+        ("Blender glass roughness 0.1", "Blender 4.3 glass roughness tutorial", True),
+        ("Blender v4.3 glass", "Blender 4.2 glass tutorial", False),
+        ("Blender glass version 4.3", "Blender 4.3 glass tutorial", True),
+    ],
+)
+def test_version_filter_preserves_operation_parameters(
+    query: str, title: str, accepted: bool
+) -> None:
+    raw = {
+        "id": "aqz-KE-bpKQ",
+        "title": title,
+        "duration": 60,
+        "subtitles": {"en": [{"ext": "vtt"}]},
+    }
+    assert (rank_metadata(query, raw, "en") is not None) == accepted
+
+
+@pytest.mark.parametrize(
+    "text", ["Select the password field", "Open the token count panel", "Change API key settings"]
+)
+def test_credential_ui_mentions_are_valid_evidence(text: str) -> None:
+    assert normalize_query(text) == text
+    cues = parse_vtt(f"WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n{text}\n", 10)
+    assert cues[0].text == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "password=hunter2",
+        '"token": "example-secret"',
+        "Authorization: Bearer example-secret",
+        "Bearer example-secret",
+        "Use sk-abcdefghijklmnopqrstuv",
+        "Open https://user:secret@example.com",
+        "Open https://example.com?token=secret",
+    ],
+)
+def test_credential_values_remain_rejected(text: str) -> None:
+    with pytest.raises(ValueError, match="credential"):
+        clean_text(text)
+
+
 def test_evidence_selection_keeps_related_context(tutorial: Tutorial) -> None:
     cues = [
         Cue(
@@ -264,6 +377,7 @@ def test_excerpts_expose_shortcuts_checks_and_recovery(lesson: Lesson) -> None:
     step = lesson.draft.steps[1]
     assert step.shortcut and step.shortcut.text == "Ctrl+S"
     assert step.verify and step.recover
+    assert step.menu is None
     assert lesson.draft.steps[0].menu is not None
     assert "watch?v=" in markdown(lesson)
     assert "Not established" in markdown(lesson)
@@ -294,6 +408,9 @@ def test_shortcut_cannot_be_invented(store: FastStore, lesson: Lesson) -> None:
 
 def test_store_refine_recall_and_idempotence(store: FastStore, lesson: Lesson) -> None:
     learner = FastLearner(store)
+    for language in ("auto", "en"):
+        key = store.key([lesson.query.casefold(), language, None, "excerpts", None])
+        store.write("requests", key, {"lesson_id": lesson.id})
     assert store.lesson(lesson.id) == lesson
     assert store.lookup("Blender 4.3 glass")[0] == lesson
     assert store.lookup("Premiere captions") == []
@@ -313,6 +430,38 @@ def test_corrupted_lesson_fails_at_read(store: FastStore, lesson: Lesson) -> Non
     store.write("lessons", lesson.id, changed)
     with pytest.raises(ProcessingError, match="identifier"):
         store.lesson(lesson.id)
+
+
+@pytest.mark.parametrize("mode,model", [("excerpts", None), ("model", "gpt-4.1-mini")])
+@pytest.mark.parametrize("language", ["en", "en-US", "auto"])
+@pytest.mark.parametrize("explicit_url", [False, True])
+def test_refine_preserves_actual_request_keys(
+    store: FastStore,
+    tutorial: Tutorial,
+    mode: str,
+    model: str | None,
+    language: str,
+    explicit_url: bool,
+) -> None:
+    tutorial = tutorial.model_copy(update={"language": "en-US"})
+    cues = parse_vtt(CAPTIONS, tutorial.duration)
+    learner = FastLearner(store)
+    original = learner.compile("Blender 4.3 glass", tutorial, cues, excerpt_draft(cues), mode=mode)
+    url = tutorial.url if explicit_url else None
+    key = store.key([original.query.casefold(), language, url, mode, model])
+    unrelated = store.key(["unrelated request"])
+    store.write("requests", key, {"lesson_id": original.id})
+    store.write("requests", unrelated, {"lesson_id": "f" * 32})
+    refined = learner.refine(original.id, original.draft)
+    restored, hit = FastLearner(FastStore(store.root)).learn(
+        original.query, language=language, url=url, use_model=mode == "model"
+    )
+    assert hit and restored == refined
+    revised = refined.draft.model_copy(update={"limitations": ["Confirm the active selection."]})
+    latest = learner.refine(refined.id, revised)
+    assert store.read("requests", key) == {"lesson_id": latest.id}
+    assert store.read("requests", unrelated) == {"lesson_id": "f" * 32}
+    assert len(list((store.root / "requests").glob("*.json"))) == 2
 
 
 def test_evidence_character_budget(tutorial: Tutorial) -> None:
@@ -503,6 +652,7 @@ def test_hud_keeps_complete_long_evidence_in_readable_body(
     assert "<details" not in content and "line-clamp" not in content
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg is not installed")
 def test_real_ffmpeg_frame_and_portable_export(
     store: FastStore, lesson: Lesson, tmp_path: Path
 ) -> None:

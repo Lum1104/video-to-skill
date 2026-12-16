@@ -1,27 +1,52 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from functools import wraps
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, ParamSpec, TypeVar
 
+import httpx
 import typer
 from platformdirs import user_cache_path
 
+from video_to_skill.errors import VideoToSkillError
 from video_to_skill.fast_learn import FastLearner, evidence_packet
 from video_to_skill.fast_models import Draft
 from video_to_skill.fast_output import markdown, render_hud, save_skill, show_hud
 from video_to_skill.fast_store import FastStore
 from video_to_skill.installation import SkillHost, host_skill_root
 from video_to_skill.tutorial_search import TutorialSearch
+from video_to_skill.utils import redact
 
 DEFAULT_CACHE = user_cache_path("video-to-skill") / "fast"
 CacheOption = Annotated[
     Path, typer.Option("--cache", help="Private fast-learning cache directory.")
 ]
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+def command_errors(function: Callable[P, T]) -> Callable[P, T]:
+    @wraps(function)
+    def invoke(*args: P.args, **kwargs: P.kwargs) -> T:
+        try:
+            return function(*args, **kwargs)
+        except (VideoToSkillError, ValueError, OSError, httpx.RequestError) as exc:
+            message = (
+                f"Network request failed ({type(exc).__name__})"
+                if isinstance(exc, httpx.RequestError)
+                else redact(str(exc))
+            )
+            typer.echo(f"ERROR: {message}", err=True)
+            raise typer.Exit(2) from exc
+
+    return invoke
 
 
 def register_fast_commands(app: typer.Typer) -> None:
     @app.command("search")
+    @command_errors
     def search(
         query: str,
         cache: CacheOption = DEFAULT_CACHE,
@@ -47,6 +72,7 @@ def register_fast_commands(app: typer.Typer) -> None:
         )
 
     @app.command("learn")
+    @command_errors
     def learn(
         query: str,
         cache: CacheOption = DEFAULT_CACHE,
@@ -86,6 +112,7 @@ def register_fast_commands(app: typer.Typer) -> None:
                     typer.echo(json.dumps(output[key], ensure_ascii=False))
 
     @app.command("recall")
+    @command_errors
     def recall(query: str, cache: CacheOption = DEFAULT_CACHE) -> None:
         """Find previously learned operations entirely from local storage."""
         typer.echo(
@@ -97,6 +124,7 @@ def register_fast_commands(app: typer.Typer) -> None:
         )
 
     @app.command("save")
+    @command_errors
     def save(
         lesson_id: str,
         host: Annotated[SkillHost, typer.Option("--host")],
@@ -118,6 +146,7 @@ def register_fast_commands(app: typer.Typer) -> None:
         typer.echo(json.dumps({"lesson_id": lesson.id, "path": str(path), "status": status}))
 
     @app.command("hud")
+    @command_errors
     def hud(
         lesson_id: str,
         cache: CacheOption = DEFAULT_CACHE,
@@ -130,6 +159,7 @@ def register_fast_commands(app: typer.Typer) -> None:
         typer.echo(json.dumps({"path": str(path), "opened": show_hud(path, headless=headless)}))
 
     @app.command("install-helper")
+    @command_errors
     def install_helper(
         host: Annotated[SkillHost, typer.Option("--host")],
         project: bool = False,
@@ -144,6 +174,7 @@ def register_fast_commands(app: typer.Typer) -> None:
         typer.echo(json.dumps({"path": str(path), "status": status}))
 
     @app.command("mcp")
+    @command_errors
     def mcp(cache: CacheOption = DEFAULT_CACHE, skill_root: Path | None = None) -> None:
         """Serve tutorial search, learning, recall, frames and safe Skill installation over stdio."""
         from video_to_skill.fast_mcp import create_server

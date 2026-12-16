@@ -162,7 +162,7 @@ def excerpt_draft(cues: list[Cue]) -> Draft:
         verification = next((item for item in neighbors if VERIFY.search(item.text)), None)
         recovery = next((item for item in neighbors if RECOVER.search(item.text)), None)
         shortcut = SHORTCUT.search(cue.text)
-        menu = next((item for item in neighbors if MENU.search(item.text)), None)
+        menu = next((item for item in group if MENU.search(item.text)), None)
         steps.append(
             Step(
                 action=_claim(cue),
@@ -288,14 +288,7 @@ class FastLearner:
     def refine(self, lesson_id: str, draft: Draft) -> Lesson:
         original = self.store.lesson(lesson_id)
         lesson = self.compile(original.query, original.tutorial, original.cues, draft)
-        for language in {
-            "auto",
-            original.tutorial.language,
-            original.tutorial.language.removesuffix("-orig"),
-        }:
-            for url in (None, original.tutorial.url):
-                key = self.store.key([original.query.casefold(), language, url, "excerpts", None])
-                self.store.write("requests", key, {"lesson_id": lesson.id})
+        self.store.replace_requests(original.id, lesson.id)
         return lesson
 
 
