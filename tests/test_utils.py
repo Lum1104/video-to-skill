@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from pathlib import Path
 
 from video_to_skill.utils import (
@@ -34,3 +36,21 @@ def test_is_within_rejects_sibling(tmp_path: Path) -> None:
     root.mkdir()
     assert is_within(root / "child", root)
     assert not is_within(tmp_path / "other", root)
+
+
+def test_command_does_not_consume_parent_protocol_input() -> None:
+    child = "import sys; print(repr(sys.stdin.read()))"
+    parent = (
+        "import sys; from video_to_skill.utils import run_command; "
+        f"result = run_command([sys.executable, '-c', {child!r}], timeout=10); "
+        "print(result.stdout.strip()); print(sys.stdin.read())"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", parent],
+        input="protocol message",
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=20,
+    )
+    assert result.stdout.splitlines() == ["''", "protocol message"]
