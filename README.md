@@ -1,5 +1,7 @@
 # video-to-skill
 
+**English** | [中文](README.zh.md)
+
 Learn a software operation from a video tutorial and keep it as an Agent Skill. Describe the problem, read the relevant steps with timestamps, and reuse what you learned locally.
 
 The full video, playlist, and course workflow remains available for teaching, practice, reference, and applying complete methods.
