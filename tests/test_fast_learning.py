@@ -302,6 +302,15 @@ def test_save_reports_invalid_drafts(
         ("Blender glass roughness 0.1", "Blender 4.3 glass roughness tutorial", True),
         ("Blender v4.3 glass", "Blender 4.2 glass tutorial", False),
         ("Blender glass version 4.3", "Blender 4.3 glass tutorial", True),
+        ("Blender glass version 4.3", "Blender 4.2 glass tutorial", False),
+        ("Blender 4.3 glass", "How to make glass in Blender 4.2", False),
+        ("Blender 4.3 glass", "How to make glass in Blender 4.3", True),
+        ("Unreal Engine 5.3 materials", "Create materials in Unreal Engine 5.2", False),
+        ("Unreal Engine 5.3 materials", "Create materials in Unreal Engine 5.3", True),
+        ("unreal engine 5.3 materials", "Create materials in Unreal Engine 5.2", False),
+        ("How to make glass in Blender 4.3", "Blender 4.2 glass tutorial", False),
+        ("Blender 4.3 roughness 0.1", "Blender 4.3 roughness 0.2 tutorial", True),
+        ("Blender 4.3 glass", "Glass roughness 0.1 in Blender tutorial", True),
     ],
 )
 def test_version_filter_preserves_operation_parameters(

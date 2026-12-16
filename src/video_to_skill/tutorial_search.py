@@ -112,8 +112,7 @@ def rank_metadata(query: str, data: dict[str, Any], language: str) -> Tutorial |
     if not isinstance(duration, (int, float)) or not 20 <= duration <= 7200:
         return None
     title = str(data.get("title", ""))
-    versions = requested_versions(query)
-    title_versions = requested_versions(title)
+    versions, title_versions = version_evidence(query, title)
     if versions and title_versions and not versions <= title_versions:
         return None
     query_terms = terms(query)
@@ -173,15 +172,22 @@ def rank_metadata(query: str, data: dict[str, Any], language: str) -> Tutorial |
     )
 
 
-def requested_versions(text: str) -> set[str]:
-    # 软件名后的版本以及显式版本标记参与筛选, 操作参数保留为普通查询内容。
-    return set(
-        re.findall(
-            r"(?:^\s*[\w+-]+\s+|\bversion\s+|\bv\s*)(\d+(?:\.\d+)+)\b",
-            text,
-            re.IGNORECASE,
-        )
+def version_evidence(query: str, title: str) -> tuple[set[str], set[str]]:
+    # 查询首先指定软件版本; 后续数字属于操作内容。标题可在任意位置提及软件。
+    version = r"\d+(?:\.\d+)+"
+    mention = re.search(
+        rf"\b(?P<label>[^\W\d_][\w+-]*)\s+(?:v\s*)?(?P<version>{version})\b",
+        query,
+        re.IGNORECASE,
     )
+    if mention is None:
+        return set(), set()
+    label = mention["label"]
+    if label.casefold() in {"version", "v"}:
+        title_pattern = rf"\b[^\W\d_][\w+-]*\s+(?:version\s+|v\s*)?({version})\b"
+    else:
+        title_pattern = rf"\b{re.escape(label)}\s+(?:version\s+|v\s*)?({version})\b"
+    return {mention["version"]}, set(re.findall(title_pattern, title, re.IGNORECASE))
 
 
 def parse_vtt(content: str, duration: float) -> list[Cue]:
