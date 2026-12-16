@@ -1,10 +1,14 @@
 # video-to-skill
 
-Turn a video, playlist, or course into a grounded Agent Skill that your coding agent can teach from, quiz you on, use as a reference, and apply to real projects.
+Learn a software operation from a video tutorial and keep it as an Agent Skill. Describe the problem, read the relevant steps with timestamps, and reuse what you learned locally.
+
+The full video, playlist, and course workflow remains available for teaching, practice, reference, and applying complete methods.
 
 <p align="center">
-  <img src="docs/video2skill-hero.png" alt="Video to Skill — Turn video courses into evidence-grounded, reusable AI skills" width="800" />
+  <a href="docs/promo/video-to-skill.mp4"><img src="docs/promo/preview.gif" alt="A real Blender tutorial becomes a local operation card with visible shortcuts and video frames" width="800" /></a>
 </p>
+
+[Watch the 30-second video](docs/promo/video-to-skill.mp4) · [Read the real operation card](docs/promo/hud.png) · [Measurements and reproduction](docs/promo/README.md)
 
 ## What you get
 
@@ -36,6 +40,75 @@ Start a new session after installing.
 **Prerequisites**: Python 3.11–3.13, FFmpeg (`ffmpeg` + `ffprobe`), and network access on first run. The Skill creates and manages its own private Python runtime automatically—you do not need to create a virtualenv or run `pip`. Optional local ASR (`faster-whisper`) and OCR (`rapidocr`) are installed inside that private runtime only when needed.
 
 ## Usage
+
+### Learn an operation while working
+
+Install the command from your checkout with `uv tool install .`, then run:
+
+```bash
+video-to-skill learn "Blender 4.3 glass dispersion"
+video-to-skill learn "Blender 4.3 glass dispersion" --hud --save codex
+```
+
+Search checks several candidates and reads their captions. Ranking accounts for the requested version, caption source, chapters, duration, caption coverage, and operation density. The result records why each tutorial was selected. Repeating a learned request reads the local cache without downloading or calling a model.
+
+The default card contains timed operation excerpts, with shortcuts, menu references, checks, and recovery where the captions establish them. Codex and Claude can interpret the accompanying evidence using their own models. `--synthesize` explicitly enables one OpenAI API request to organize the selected evidence; it requires `OPENAI_API_KEY`. Missing information stays marked as missing.
+
+`--hud` opens a local card with large text, a shortcut strip, and up to three video frames. Supported menus, checks, and recovery instructions are visible immediately. Repeated evidence appears once with its field labels; missing fields do not fill the screen. Use `--headless` to generate it without opening a window, and `--no-frames` for a text-only card. YouTube extraction requires Deno 2.3+ or Node.js 22+ on PATH and works with Fake-IP transparent proxies.
+
+One real run searched for `Blender bevel tool` and selected Blender's [Bevel Tool — Blender 2.80 Fundamentals](https://www.youtube.com/watch?v=JSvGts95S7A):
+
+| Measured operation | Time |
+| --- | ---: |
+| Search, read captions, extract steps from an empty application cache | 17.782 seconds |
+| Acquire three frames and generate the card | 17.670 seconds |
+| Read the learned operation locally, median of 50 calls | 10.315 milliseconds |
+| Repeat through the full command, including process startup | 1.140 seconds |
+
+The run used no paid model. Local reuse made no download or model request. [The measurement record](docs/promo/measurement.json) identifies the source and timing boundaries. The browser-watching side of the promotional film is a labeled illustration; its viewing time and allowance are scenario assumptions.
+
+### Skydive
+
+Give Skydive this instruction:
+
+> When an unfamiliar software operation blocks the task, open Terminal and run `video-to-skill learn "APPLICATION VERSION OPERATION" --hud`. Read the card, check that the steps match the application, and continue the task. Include the operating system in the question when shortcuts matter.
+
+The card uses the browser to display one local page. Skydive reads it from the screen. Add `--save codex` to keep the same operation under `~/.agents/skills`; use `recall` or `hud LESSON_ID` to reopen learned material.
+
+### Codex, Claude Code, Cursor, and Freefall
+
+Start the MCP server with `video-to-skill mcp`. It provides `search_tutorials`, `learn_operation`, `recall_skills`, `save_skill`, and `tutorial_frame`.
+
+Claude Code:
+
+```bash
+claude mcp add video-to-skill -- video-to-skill mcp
+video-to-skill install-helper --host claude
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.video_to_skill]
+command = "video-to-skill"
+args = ["mcp"]
+```
+
+```bash
+video-to-skill install-helper --host codex
+```
+
+Cursor (`.cursor/mcp.json`):
+
+```json
+{"mcpServers":{"video-to-skill":{"command":"video-to-skill","args":["mcp"]}}}
+```
+
+Install its reminder with `video-to-skill install-helper --host cursor`. Restart the host session so it discovers the Skill. If the host cannot locate the executable, use the absolute path reported by `command -v video-to-skill`.
+
+[Freefall exposes desktop controls through its own MCP server](https://github.com/walidboulanouar/freefall#use-it-from-other-agents-mcp). Register both `freefall mcp` and `video-to-skill mcp` in Codex, Claude Code, or Cursor. The host can then learn an operation and apply it through Freefall. Freefall's documented integration is a server; this setup does not assume an external-tool configuration inside its desktop planner.
+
+See [the complete fast-learning guide](docs/fast-learning.md) for saving, cache refresh, evidence rules, and all commands. First-use time depends on YouTube, network access, and optional screenshots or synthesis. The project does not claim a measured 100× speedup or a fixed first-use time.
 
 ### 1. Generate a Skill from video sources
 
