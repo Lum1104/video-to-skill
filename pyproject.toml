@@ -30,7 +30,7 @@ dependencies = [
 Repository = "https://github.com/Lum1104/video-to-skill"
 
 [project.optional-dependencies]
-promo = ["playwright>=1.50,<2", "fonttools>=4.50,<5"]
+promo = ["playwright>=1.50,<2"]
 asr = ["faster-whisper>=1.1,<2"]
 diarization = ["whisperx>=3.3,<4"]
 ocr = ["rapidocr>=3.0,<4", "onnxruntime>=1.18,<2"]

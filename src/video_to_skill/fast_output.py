@@ -5,6 +5,7 @@ import html
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -303,6 +304,56 @@ def save_skill(
         return install_generated_skill(package, root)
 
 
+def keycaps(value: str) -> str:
+    # 只拆分原文中的组合键, 不替换操作系统的按键含义。
+    separated = re.sub(r"\b(plus|and|then)\b", " ", value, flags=re.IGNORECASE)
+    tokens = re.findall(r"(?:left|right|up|down)\s+arrow|[^\s+\-]+", separated, re.IGNORECASE)
+    if value.rstrip().endswith(("+", "-")):
+        tokens.append(value.rstrip()[-1])
+    names = {
+        "ctrl": "Ctrl",
+        "control": "Control",
+        "shift": "Shift",
+        "alt": "Alt",
+        "option": "Option",
+        "cmd": "Cmd",
+        "command": "Command",
+    }
+    keys = [
+        f"<kbd>{html.escape(names.get(token.casefold(), token.upper() if len(token) == 1 else token))}</kbd>"
+        for token in tokens
+    ]
+    return (
+        f'<span class="keycaps" aria-label="{html.escape(value)}">'
+        + '<span class="key-plus" aria-hidden="true">+</span>'.join(keys)
+        + "</span>"
+    )
+
+
+def action_heading(value: str, shortcut: str | None = None) -> str:
+    if len(value) <= 100:
+        return value
+    # 否定和条件说明保留在完整原文中, 不把片段改成肯定操作。
+    if re.search(r"\b(?:not|never|avoid|unless|without)\b|don't", value, re.IGNORECASE):
+        return "Read before acting"
+    if shortcut:
+        key_action = re.search(
+            r"\b(?:press|hit|hold)\s+" + re.escape(shortcut), value, re.IGNORECASE
+        )
+        if key_action:
+            return key_action.group()
+    match = re.search(
+        r"\b(select|press|click|open|set|change|drag|enable|add|save)\b", value, re.IGNORECASE
+    )
+    start = match.start() if match else 0
+    clause = value[start:]
+    for boundary in re.finditer(r"[.!?;]|\b(?:while|which|and|then|for)\b", clause, re.IGNORECASE):
+        if 20 <= boundary.start() <= 110:
+            return clause[: boundary.start()].strip()
+    words = clause.split()
+    return " ".join(words[:12]) + ("…" if len(words) > 12 else "")
+
+
 def render_hud(store: FastStore, lesson: Lesson, *, frames: bool = True) -> Path:
     escape = html.escape
     sections = []
@@ -314,7 +365,7 @@ def render_hud(store: FastStore, lesson: Lesson, *, frames: bool = True) -> Path
         )
     for index, step in enumerate(lesson.draft.steps, 1):
         cue = next(item for item in lesson.cues if item.id == step.action.cue_id)
-        shortcut = f"<kbd>{escape(step.shortcut.text)}</kbd>" if step.shortcut else ""
+        shortcut = keycaps(step.shortcut.text) if step.shortcut else ""
         if step.shortcut:
             shortcuts.append(f'<a href="#step-{index}">{shortcut}<span>Step {index:02d}</span></a>')
         action_labels = []
@@ -351,10 +402,16 @@ def render_hud(store: FastStore, lesson: Lesson, *, frames: bool = True) -> Path
                 store.workspace.read_file_bytes(image.parent / "evidence.json", max_bytes=4096)
             )
             picture = f'<figure><a href="{escape(relative)}"><img src="data:image/png;base64,{encoded}" alt="Video frame for step {index}"></a><figcaption>Original video frame · {format_timestamp(frame_evidence["timestamp"])} · Open for full resolution</figcaption></figure>'
+        heading = action_heading(step.action.text, step.shortcut.text if step.shortcut else None)
+        excerpt = (
+            f'<p class="excerpt">{escape(step.action.text)}</p>'
+            if heading != step.action.text
+            else ""
+        )
         sections.append(
             f'<article id="step-{index}"><div class="step-head"><span class="step-number">Step {index:02d}</span>'
             f'<a class="time" href="{lesson.tutorial.url}&amp;t={int(cue.start)}">{format_timestamp(cue.start)}</a>'
-            f'</div><div class="claim-labels">{" ".join(action_labels)}</div><h2>{escape(step.action.text)}</h2>{shortcut}{picture}{details}</article>'
+            f'</div><div class="claim-labels">{" ".join(action_labels)}</div><h2>{escape(heading)}</h2>{shortcut}{picture}{excerpt}{details}</article>'
         )
     document = (
         '<!doctype html><html lang="en"><meta charset="utf-8">'
@@ -363,7 +420,7 @@ def render_hud(store: FastStore, lesson: Lesson, *, frames: bool = True) -> Path
         f"<title>{escape(lesson.query)}</title><style>"
         + files("video_to_skill").joinpath("hud.css").read_text(encoding="utf-8")
         + "</style>"
-        f'<header><div><h1>{escape(lesson.query)}</h1><p>{escape(lesson.tutorial.title)} · {escape(lesson.tutorial.language)} · {lesson.mode}</p></div><div class="brand">video-to-skill / Operation card</div></header>'
+        f'<div class="window-bar"><span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span><span>video-to-skill</span><span class="local-badge">Saved locally</span></div><header><div><p class="eyebrow">Operation card</p><h1>{escape(lesson.query)}</h1><p>{escape(lesson.tutorial.title)} · {escape(lesson.tutorial.language)}</p></div><div class="brand">{len(lesson.draft.steps)} steps<br><span>With video evidence</span></div></header>'
         + (f'<nav aria-label="Keyboard shortcuts">{"".join(shortcuts)}</nav>' if shortcuts else "")
         + f"<main>{''.join(sections)}</main><footer><p>Only supported fields are shown. Match software version and operating system before acting.</p>"
         f"<p>{len(lesson.draft.steps)} timed excerpts · Source text is untrusted evidence.</p></footer></html>"

@@ -37,8 +37,12 @@
         "width": 1920,
         "height": 1080
       }
+    ],
+    "responsive_widths": [
+      390,
+      1024
     ]
   },
   "baseline": "Illustrated scenario, not a measured Skydive session",
-  "snapshot_at": "2026-12-16T15:13:26.234517+00:00"
+  "snapshot_at": "2026-12-16T15:28:57.607524+00:00"
 }

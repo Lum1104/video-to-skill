@@ -20,8 +20,10 @@ from video_to_skill.fast_helper import install_helper_skill
 from video_to_skill.fast_learn import SHORTCUT, FastLearner, excerpt_draft, select_evidence
 from video_to_skill.fast_models import Cue, Draft, Lesson, Tutorial, normalize_query, youtube_url
 from video_to_skill.fast_output import (
+    action_heading,
     capture_frame,
     capture_frames,
+    keycaps,
     markdown,
     render_hud,
     save_skill,
@@ -450,7 +452,8 @@ def test_youtube_urls_are_canonical_and_queries_normalized() -> None:
 def test_hud_is_local_escaped_and_headless_safe(store: FastStore, lesson: Lesson) -> None:
     path = render_hud(store, lesson, frames=False)
     content = path.read_text(encoding="utf-8")
-    assert "<kbd>Ctrl+S</kbd>" in content
+    assert "<kbd>Ctrl</kbd>" in content and "<kbd>S</kbd>" in content
+    assert 'aria-label="Ctrl+S"' in content
     assert "Content-Security-Policy" in content
     assert "<details" not in content and "<summary" not in content
     assert "Not established in the evidence" not in content
@@ -463,6 +466,41 @@ def test_hud_is_local_escaped_and_headless_safe(store: FastStore, lesson: Lesson
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["opened"] is False
+
+
+@pytest.mark.parametrize("source", ["control B", "ctrl shift B", "Command plus S", "Alt-Enter"])
+def test_keycaps_preserve_source_and_platform(source: str) -> None:
+    rendered = keycaps(source)
+    assert f'aria-label="{source}"' in rendered
+    assert "<kbd>" in rendered and "key-plus" in rendered
+    if "command" not in source.casefold():
+        assert "Command" not in rendered
+
+
+def test_keycaps_escape_html() -> None:
+    assert "<script>" not in keycaps("Ctrl+<script>")
+    assert "&lt;script&gt;" in keycaps("Ctrl+<script>")
+
+
+def test_keycaps_preserve_plus_and_minus_keys() -> None:
+    assert "<kbd>+</kbd>" in keycaps("Ctrl++")
+    assert "<kbd>-</kbd>" in keycaps("Ctrl+-")
+
+
+def test_short_heading_does_not_remove_a_negation() -> None:
+    text = "Do not press Control B before checking the selected geometry. " * 3
+    assert action_heading(text, "Control B") == "Read before acting"
+
+
+def test_hud_keeps_complete_long_evidence_in_readable_body(
+    store: FastStore, tutorial: Tutorial
+) -> None:
+    text = "Select the edge in the viewport and press Control B to bevel it. " * 4
+    cue = Cue(id="cue-1", start=0, end=10, text=text.strip())
+    lesson = FastLearner(store).compile("Blender bevel tool", tutorial, [cue], excerpt_draft([cue]))
+    content = render_hud(store, lesson, frames=False).read_text()
+    assert f'<p class="excerpt">{text.strip()}</p>' in content
+    assert "<details" not in content and "line-clamp" not in content
 
 
 def test_real_ffmpeg_frame_and_portable_export(

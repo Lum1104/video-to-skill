@@ -5,10 +5,14 @@ Learn a software operation from a video tutorial and keep it as an Agent Skill. 
 The full video, playlist, and course workflow remains available for teaching, practice, reference, and applying complete methods.
 
 <p align="center">
-  <a href="docs/promo/video-to-skill.mp4"><img src="docs/promo/preview.gif" alt="A real Blender tutorial becomes a local operation card with visible shortcuts and video frames" width="800" /></a>
+  <a href="docs/promo/video-to-skill.mp4"><img src="docs/video2skill-apple-hero.png" alt="Describe a problem, read the tutorial evidence, and keep a reusable local Skill" width="960" /></a>
 </p>
 
 [Watch the 30-second video](docs/promo/video-to-skill.mp4) · [Read the real operation card](docs/promo/hud.png) · [Measurements and reproduction](docs/promo/README.md)
+
+<p align="center">
+  <a href="docs/promo/video-to-skill.mp4"><img src="docs/promo/preview.gif" alt="A macOS-style operation card with physical keycaps and real Blender frames" width="800" /></a>
+</p>
 
 ## What you get
 

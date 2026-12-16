@@ -24,13 +24,29 @@ def snapshot(hud: Path, output: Path, chrome: str) -> dict[str, Any]:
         page.goto(hud.as_uri())
         page.locator("img").first.wait_for()
         page.screenshot(path=str(output / "hud.png"), full_page=True)
-        page.locator("article").first.screenshot(path=str(output / "operation.png"))
+        box = page.locator("article:has(> .keycaps)").first.bounding_box()
+        assert box is not None
+        page.screenshot(
+            path=str(output / "operation.png"),
+            full_page=True,
+            clip={
+                "x": box["x"] - 20,
+                "y": box["y"] - 20,
+                "width": box["width"] + 40,
+                "height": box["height"] + 40,
+            },
+        )
         page.locator("img").first.screenshot(path=str(output / "video-frame.png"))
         layout: dict[str, Any] = page.evaluate(
             """() => ({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,folded:document.querySelectorAll('details').length,images:[...document.images].map(i=>({loaded:i.complete&&i.naturalWidth>0,width:i.naturalWidth,height:i.naturalHeight}))})"""
         )
         assert layout["width"] == layout["scrollWidth"] and not layout["folded"]
         assert all(image["loaded"] for image in layout["images"])
+        layout["responsive_widths"] = []
+        for width in (390, 1024):
+            page.set_viewport_size({"width": width, "height": 1080})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            layout["responsive_widths"].append(width)
         browser.close()
     return layout
 
