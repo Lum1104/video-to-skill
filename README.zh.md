@@ -1,0 +1,94 @@
+# video-to-skill
+
+[English](README.md) | **中文**
+
+把视频、合集或课程变成一份有据可查的 Agent Skill，让你的编程助手能直接拿它来给你讲课、出题、答疑，或者照着课程方法改造你的实际项目。
+
+<p align="center">
+  <img src="docs/video2skill-hero.png" alt="Video to Skill — 把视频课程变成有据可查、可复用的 AI 技能" width="800" />
+</p>
+
+## 你会得到什么
+
+`video-to-skill` 不会简单吐出一堆原始字幕，而是把视频整理成一套结构清晰、按需加载、可直接复用的 Skill 目录：
+
+- `SKILL.md` — 精炼的教学与交互指南，按你指定的语言生成
+- `chapters/`、`exercises/`、`solutions/`、`playbooks/`、`reference/` — 按内容实际需要生成的分册文件，用到再读，不占多余上下文
+- `assets/` — 只在画面信息确实关键时才截取的少量 PNG 关键帧，张张经过校验
+- `sources.md`、`source-map.md`、`provenance.json` — 带时间戳的溯源索引，哪个视频漏了、失败了都会写明
+
+想先看看成品长什么样？可以参考示例 Skill [Ambitious AI Startup Playbook](https://github.com/Lum1104/ambitious-ai-startup-playbook)（位于 `generated-skills/` 子模块，运行 `git submodule update --init --recursive` 即可拉取）。
+
+## 安装
+
+推荐使用 [Agent Skills CLI](https://github.com/vercel-labs/skills) 一键安装（需要 Node.js / `npx`）：
+
+```bash
+npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent claude-code --agent codex --yes
+```
+
+或者直接让 Claude Code / Codex 帮你装：
+
+```text
+从 https://github.com/Lum1104/video-to-skill 全局安装 video-to-skill，并检查它的私有运行环境。
+```
+
+装完后重开一个新会话即可生效。
+
+**环境要求**：Python 3.11–3.13、FFmpeg（`ffmpeg` + `ffprobe`），首次运行需要联网。运行环境完全由 Skill 自己隔离维护，不用你手动建 venv，也不用敲 `pip`。本地语音转写（`faster-whisper`）和 OCR（`rapidocr`）等可选依赖也只会在真用得上时按需装进私有环境里。
+
+## 快速上手
+
+### 1. 把视频做成 Skill
+
+直接丢给它 YouTube 视频/播放列表、B 站视频/合集、其他 `yt-dlp` 支持的链接，或者本地视频/音频文件都行：
+
+| 工具 | 调用方式 |
+| --- | --- |
+| Claude Code | `/video-to-skill https://www.youtube.com/playlist?list=...` |
+| Codex | `$video-to-skill https://www.youtube.com/playlist?list=...` |
+
+想用什么语言、侧重什么目标，直接用自然语言交代就行：
+
+```text
+/video-to-skill https://... 帮我做成一个中文 Skill，重点放在怎么把这套流程落地到我现在的仓库里。
+```
+
+跑起来之后，它会自动清点能拉到的视频、提取语音和关键画面，依次走完 **分析 → 拆分 → 编写 → 评审**（`Analyze → Decompose → Author → Review`）流程，校验通过后直接装好。遇到长视频或多主题课程，它会自动拆成几个更聚焦的 Skill 并行构建，只需确认一次让你选全部构建还是挑其中几个，并附带一份 `pack-manifest.json` 总览清单。中途断了也没关系，重跑会接着上次保存的工作区继续。
+
+### 2. 直接用生成的 Skill
+
+装好之后（比如生成了 `react-performance-course`），像普通 Skill 一样调用就行（Claude Code 用 `/react-performance-course`，Codex 用 `$react-performance-course`）：
+
+| 场景 | 示例 |
+| --- | --- |
+| 系统学习 | `/react-performance-course start` |
+| 刷题巩固 | `/react-performance-course 给我出一道练习题，顺便点评下我的答案。` |
+| 项目实战 | `/react-performance-course 照着课程里的方法，帮我审一遍这个仓库。` |
+| 随手查阅 | `/react-performance-course 遇到这种故障模式，课程里是怎么建议的？` |
+
+开箱即用，不需要再额外配什么“导师 Skill”。
+
+## 工作原理
+
+1. **采集（Acquire）**：解析播放列表或本地文件，拉取元数据、字幕、音频，以及控好分辨率的分析视频（默认 720p）。个别视频拉取失败也没关系，会记进 `sources.md`，不影响其他正常内容。
+2. **分析（Analyze）**：把字幕、章节、画面切换和 OCR 文字按时间轴对齐；先用宿主自带的视觉能力快速过一遍缩略图拼图（contact sheet），只有在需要看清细节的地方才会按需细抽密集帧。
+3. **拆分（Decompose）**：主题集中的视频保持单个 Skill；篇幅长或跨多个主题的视频，则拆成多个专精 Skill 并行生成，并用 `pack-manifest.json` 串起来。
+4. **编写（Author）**：为每个 Skill 设计课程结构，产出言之有据的 Markdown 内容，并只挑选真正有助于理解的画面作为配图。
+5. **评审与安装（Review & Install）**：给每个 Skill 单独派一名独立评审对着渲染效果挑刺（最多自动返工 2 轮），通过结构和安全校验后自动安装——如果碰到同名但内容不同的已有 Skill，绝不会偷偷覆盖。
+
+## 隐私与权限
+
+- **原始素材全留本地**：音视频文件、逐字稿、抽帧图片、Cookie 和工作区 SQLite 数据库都只留在本地私有目录，绝不会打包进最终的 Skill。
+- **默认走原生视觉**：视频画面默认只交给当前编程助手自己看，不会外传；第三方视觉 API 仅在你主动开启时才会启用。
+- **仅限合法授权访问**：如果你传入浏览器 Cookie 或 `cookies.txt`，工具只会在私有临时快照里使用，退出即删。本工具不破解 DRM，也不绕过付费墙，请自行确认对源材料拥有合法的处理与分发权限。
+
+## 相关文档
+
+- [Generated Skill V2 设计说明](docs/generated-skill-v2.md)
+- [架构说明](docs/architecture.md)
+- [开发指南](docs/development.md)
+- [Provider 扩展说明](docs/providers.md)
+- [安全模型](docs/security.md)
+
+项目灵感来自 [book-to-skill](https://github.com/virgiliojr94/book-to-skill) 与 [Youtube2Webpage](https://github.com/obra/Youtube2Webpage)。

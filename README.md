@@ -1,5 +1,7 @@
 # video-to-skill
 
+**English** | [中文](README.zh.md)
+
 Turn a video, playlist, or course into a grounded Agent Skill that your coding agent can teach from, quiz you on, use as a reference, and apply to real projects.
 
 <p align="center">
