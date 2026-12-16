@@ -35,6 +35,7 @@ from video_to_skill.evidence_bundles import (
     export_evidence_bundle,
     verify_evidence_bundle,
 )
+from video_to_skill.fast_cli import register_fast_commands
 from video_to_skill.installation import (
     SkillHost,
     host_skill_root,
@@ -72,6 +73,7 @@ app = typer.Typer(
     no_args_is_help=True,
     pretty_exceptions_enable=False,
 )
+register_fast_commands(app)
 
 
 def _version(value: bool) -> None:

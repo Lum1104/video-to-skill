@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Annotated, Literal
+from urllib.parse import parse_qs, urlsplit
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from video_to_skill.errors import ProcessingError
+from video_to_skill.url_security import has_sensitive_url_parameters
+
+CREDENTIAL = re.compile(
+    r"\b(?:authorization|api[_-]?key|token|cookie|password)\b[\"']*\s*[:=]\s*\S+"
+    r"|\bBearer\s+[A-Za-z0-9._~+/-]+=*"
+    r"|\b(?:sk-|gh[pousr]_)[A-Za-z0-9_-]{16,}\b",
+    re.IGNORECASE,
+)
+
+
+def clean_text(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Text must not be empty")
+    if any(unicodedata.category(char) in {"Cc", "Cf"} and char not in "\n\t" for char in value):
+        raise ValueError("Text contains control characters")
+    if CREDENTIAL.search(value):
+        raise ValueError("Text contains credential-like values")
+    for url in re.findall(r"https?://[^\s<>\"]+", value):
+        parsed = urlsplit(url)
+        if parsed.username or parsed.password or has_sensitive_url_parameters(url):
+            raise ValueError("Text contains a credential-bearing URL")
+    return value.strip()
+
+
+Text = Annotated[str, Field(min_length=1, max_length=1600), AfterValidator(clean_text)]
+
+
+def normalize_query(value: str) -> str:
+    value = " ".join(unicodedata.normalize("NFKC", clean_text(value)).split())
+    if not 3 <= len(value) <= 300 or "://" in value:
+        raise ProcessingError("Describe the operation in 3-300 characters; pass URLs with --url")
+    return value
+
+
+def youtube_url(value: str) -> str:
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme != "https"
+        or parsed.username
+        or parsed.password
+        or parsed.port not in {None, 443}
+        or has_sensitive_url_parameters(value)
+    ):
+        raise ProcessingError("Use a public HTTPS YouTube video URL without credentials")
+    if parsed.hostname == "youtu.be":
+        video_id = parsed.path.removeprefix("/")
+    elif parsed.hostname in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+        video_id = parse_qs(parsed.query).get("v", [""])[0] if parsed.path == "/watch" else ""
+    else:
+        raise ProcessingError("Fast learning accepts YouTube video URLs only")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+        raise ProcessingError("A single YouTube video ID is required")
+    return f"https://www.youtube.com/watch?v={video_id}"
+
+
+class FastModel(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", allow_inf_nan=False, hide_input_in_errors=True, validate_default=True
+    )
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def safe_strings(cls, value: object) -> object:
+        return clean_text(value) if isinstance(value, str) else value
+
+
+class TutorialChapter(FastModel):
+    title: Text
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def ordered(self) -> TutorialChapter:
+        if self.end <= self.start:
+            raise ValueError("Chapter end must follow start")
+        return self
+
+
+class Tutorial(FastModel):
+    video_id: str = Field(pattern=r"^[A-Za-z0-9_-]{11}$")
+    title: Text
+    creator: str = Field(max_length=300)
+    duration: float = Field(gt=0, le=7200)
+    language: str = Field(max_length=80)
+    automatic: bool
+    chapters: list[TutorialChapter] = Field(default_factory=list, max_length=200)
+    score: float = 0
+    reasons: list[Text] = Field(default_factory=list, max_length=10)
+
+    @property
+    def url(self) -> str:
+        return f"https://www.youtube.com/watch?v={self.video_id}"
+
+
+class Cue(FastModel):
+    id: str = Field(pattern=r"^cue-[0-9]+$")
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    text: Text
+
+    @model_validator(mode="after")
+    def ordered(self) -> Cue:
+        if self.end <= self.start:
+            raise ValueError("Caption end must follow start")
+        return self
+
+
+class Claim(FastModel):
+    text: Text
+    cue_id: str = Field(pattern=r"^cue-[0-9]+$")
+    quote: Text
+
+
+class Step(FastModel):
+    action: Claim
+    shortcut: Claim | None = None
+    menu: Claim | None = None
+    verify: Claim | None = None
+    recover: Claim | None = None
+
+    def claims(self) -> list[Claim]:
+        return [
+            claim
+            for claim in (self.action, self.shortcut, self.menu, self.verify, self.recover)
+            if claim is not None
+        ]
+
+
+class Draft(FastModel):
+    steps: list[Step] = Field(min_length=1, max_length=8)
+    limitations: list[Text] = Field(default_factory=list, max_length=8)
+
+
+class Lesson(FastModel):
+    schema_version: Literal[1] = 1
+    id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    query: str = Field(min_length=3, max_length=300)
+    tutorial: Tutorial
+    cues: list[Cue] = Field(min_length=1, max_length=160)
+    draft: Draft
+    mode: Literal["excerpts", "host", "model"]
+    created_at: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def grounded(self) -> Lesson:
+        by_id = {cue.id: cue for cue in self.cues}
+        if len(by_id) != len(self.cues):
+            raise ValueError("Duplicate caption identifiers")
+        if any(cue.end > self.tutorial.duration + 1 for cue in self.cues):
+            raise ValueError("Caption extends beyond the video")
+        for step in self.draft.steps:
+            for claim in step.claims():
+                cue = by_id.get(claim.cue_id)
+                if cue is None or claim.quote not in cue.text:
+                    raise ValueError("Every claim must quote its referenced caption exactly")
+            for precise in (step.shortcut, step.menu):
+                if precise and precise.text not in precise.quote:
+                    raise ValueError(
+                        "Shortcuts and menu labels must appear verbatim in their evidence"
+                    )
+        return self

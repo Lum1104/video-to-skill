@@ -1,0 +1,48 @@
+{
+  "measured_at": "2026-12-16T15:08:14.599405+00:00",
+  "query": "Blender bevel tool",
+  "video_url": "https://www.youtube.com/watch?v=JSvGts95S7A",
+  "title": "Bevel Tool - Blender 2.80 Fundamentals",
+  "creator": "Blender",
+  "duration_seconds": 211.0,
+  "caption_language": "en-orig",
+  "automatic_captions": true,
+  "lesson_id": "8e416f5fab1c3ca4cd80628764a100e1",
+  "cold_seconds": 17.782,
+  "frames_seconds": 17.67,
+  "warm_median_seconds": 0.010315,
+  "warm_min_seconds": 0.007465,
+  "warm_samples": 50,
+  "cli_seconds": 1.14,
+  "cache_hit": true,
+  "installation_status": "installed",
+  "skill_name": "blender-bevel-tool-8e416f5f",
+  "layout": {
+    "width": 1920,
+    "scrollWidth": 1920,
+    "folded": 0,
+    "images": [
+      {
+        "loaded": true,
+        "width": 1920,
+        "height": 1080
+      },
+      {
+        "loaded": true,
+        "width": 1920,
+        "height": 1080
+      },
+      {
+        "loaded": true,
+        "width": 1920,
+        "height": 1080
+      }
+    ],
+    "responsive_widths": [
+      390,
+      1024
+    ]
+  },
+  "baseline": "Illustrated scenario, not a measured Skydive session",
+  "snapshot_at": "2026-12-16T15:28:57.607524+00:00"
+}

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>video-to-skill</title>
+<style>__STYLE__</style>
+<body>
+<div id="stage">
+  <div class="wordmark"><span class="app-icon"><i></i><i></i><i></i></span>video-to-skill</div>
+  <section id="intro" class="scene">
+    <div class="intro-copy"><h1>When Skydive meets<br>an unfamiliar task.</h1><p>Skip the 15-minute tutorial in a browser.</p></div>
+    <div class="intro-keys"><kbd>Control</kbd><span>+</span><kbd>B</kbd><span class="key-caption">Get the steps. Keep working.</span></div>
+  </section>
+  <section id="compare" class="scene">
+    <h2 class="scene-title">Same task. Bevel an edge in Blender.</h2>
+    <div class="windows">
+      <div class="mac-window browser">
+        <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span>Watching in a browser · Illustrated scenario</span></div>
+        <div class="address">youtube.com / Blender tutorial</div>
+        <div class="player"><img data-image="video-frame.png" alt="Blender tutorial frame"><div id="ad"><span>Ad ends in</span><strong>15<span>s</span></strong><small>Still waiting to start.</small></div><div id="scrub-label">Where was that menu?</div></div>
+        <div class="playback"><span>▶</span><div class="track"><i id="playhead"></i></div><small>06:15 / 15:00</small></div>
+        <div class="quota"><p><span>5-hour weekly allowance</span><small>Scenario assumption</small></p><div class="quota-track"><i id="quota-fill"></i></div><p class="quiet">6m 15s watched. Nothing saved. Search again next time.</p></div>
+      </div>
+      <div class="mac-window terminal-window">
+        <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span>video-to-skill · Measured on this Mac</span></div>
+        <div class="terminal-input"><span class="prompt">❯</span><code id="command"></code><span id="cursor">▌</span></div>
+        <div class="status-list"><div data-status="0"><span class="check-icon">✓</span>Find a tutorial</div><div data-status="1"><span class="check-icon">✓</span>Read timed captions</div><div data-status="2"><span class="check-icon">✓</span>Extract steps</div></div>
+        <div class="first-result"><strong data-value="cold"></strong><span>s</span><p>First extraction from a real YouTube tutorial.</p></div>
+        <p class="frame-note">Three real 1080p frames: another <span data-value="frames"></span> s.</p>
+        <p class="simulation-note">Sequence sped up. Timings measured on this Mac.</p>
+      </div>
+    </div>
+  </section>
+  <section id="card" class="scene">
+    <h2 class="scene-title">Every step points back to the video.</h2><p class="scene-subtitle">Shortcuts, menus, checks, and recovery. In plain sight.</p>
+    <div class="hud-display"><img id="hud-closeup" data-image="hud.png" alt="Operation card from the measured tutorial"></div>
+  </section>
+  <section id="recall" class="scene">
+    <p class="recall-label">Learn it once. Read it locally.</p>
+    <div class="big-number"><strong data-value="warm"></strong><span>ms</span></div>
+    <p class="recall-description">No new downloads. No extra model calls.</p>
+    <div class="saved-pill"><span>✓</span> Saved as a local Skill</div>
+    <p class="measurement-note">Median of 50 local reads · Full command, including startup: <span data-value="cli"></span> s</p>
+  </section>
+  <section id="outro" class="scene">
+    <h2 class="outro-title">From tutorial to local Skill.</h2>
+    <div class="bento">
+      <div class="tile metric first-metric"><p>First extraction</p><div><strong data-value="cold"></strong><span>s</span></div><small>Real YouTube captions. Timed steps.</small></div>
+      <div class="tile metric local-metric"><p>Read it again locally</p><div><strong data-value="warm"></strong><span>ms</span></div><small>50-read median. No extra model calls.</small></div>
+      <div class="tile product-tile"><div class="product-heading"><div><p>On-screen reference</p><h3>See the steps. Keep working.</h3></div><div class="mini-keys"><kbd>Control</kbd><span>+</span><kbd>B</kbd></div></div><div class="product-screenshot"><img data-image="hud.png" alt="Operation card with real tutorial frames"></div></div>
+      <div class="tile hosts"><span>Works with</span><strong>Skydive</strong><strong>Freefall</strong><strong>Codex</strong><strong>Claude</strong><strong>Cursor</strong><small>Screen card / MCP / Local Skill</small></div>
+      <div class="install"><span class="lights"><i></i><i></i><i></i></span><code>uv tool install git+https://github.com/Lum1104/video-to-skill</code></div>
+    </div>
+    <p class="outro-note">Frame capture: another <span data-value="frames"></span> s · Local read including command startup: <span data-value="cli"></span> s</p>
+  </section>
+  <section id="hero" class="scene">
+    <div class="hero-copy"><h1>Learn it once.<br>Reuse it locally.</h1><p>Extract timestamped steps from tutorials.<br>Save them as a local Skill.<br>Ready when you need it.</p></div>
+    <div class="hero-window mac-window"><div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span>Real tutorial. Clear steps.</span></div><img data-image="hud.png" alt="Blender operation card"></div>
+    <div class="hero-flow"><div><span class="flow-symbol">?</span><h3>Describe the task</h3><p>Name the app and the operation</p></div><span class="flow-arrow">→</span><div><span class="flow-symbol">▤</span><h3>Read the tutorial</h3><p>Captions, frames, timestamps</p></div><span class="flow-arrow">→</span><div><span class="flow-symbol">✓</span><h3>Keep the Skill</h3><p>Read it locally next time</p></div></div>
+  </section>
+</div>
+<script>window.DATA = __DATA__;</script>
+<script>__TIMELINE__</script>
+</body></html>

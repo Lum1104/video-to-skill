@@ -110,6 +110,8 @@ def run_command(
                 list(args),
                 cwd=cwd,
                 env=dict(env) if env else None,
+                # 子进程不读取宿主的 MCP 协议管道。
+                stdin=subprocess.DEVNULL,
                 check=False,
                 capture_output=True,
                 text=True,

@@ -1,11 +1,13 @@
 ---
 name: video-to-skill
-description: "Turn a video, tutorial, playlist, or course into one or more installed, evidence-grounded Skills that can teach, give practice and feedback, apply demonstrated methods, and answer reference questions. Automatically decomposes long or multi-topic videos into focused Skills built in parallel. Use when the user provides video sources and wants reusable learning or operational capability."
+description: "Learn unfamiliar software operations from video tutorials, or turn a video, playlist, or course into installed, evidence-grounded Skills for teaching, practice, reference, and application. Use when a software operation blocks the task, when the user describes something to learn, or when the user provides video sources and wants reusable capability."
 ---
 
 <!-- argument-hint: <video-url-or-local-path>... [skill-name] -->
 
 # Video-to-Skill
+
+For a blocked software operation, read [Fast learning](references/fast-learning.md). Recall local knowledge, acquire a bounded evidence packet, interpret it in the host, and save the grounded operation. For a full video or course, follow the workflow below.
 
 Own the complete workflow from source discovery through installation of one or more focused, reusable Skills—not a transcript summary.
 
@@ -23,7 +25,7 @@ $video-to-skill <URL>     # Codex
 - **Output language**: Infer one canonical artifact language from the user's request/conversation language (or honor an explicit language). Keep this separate from source caption/ASR `--language`.
 - **Analysis depth**: Use `--analysis-depth auto` by default (selects `standard` or `deep` from duration, item count, chapters, captions, and visual signals). Use `archival` only when the user explicitly accepts its higher private storage boundary.
 - **No silent overwrites**: Never overwrite an existing different Skill or discard human edits. Update/fold-in into an existing Skill requires explicit `--force` or a new Skill name.
-- **Division of labor**: The engine never calls an LLM—deterministic Python owns acquisition, packets, task state, validation, compilation, rendering, and installation. The host main agent dispatches native workers for `Analyze → Decompose → Author → Review`.
+- **Division of labor**: The course engine owns acquisition, packets, task state, validation, compilation, rendering, and installation. The host main agent dispatches native workers for `Analyze → Decompose → Author → Review`. Fast learning uses the host model by default; standalone `learn --synthesize` explicitly opts into a separate provider call.
 
 ## Start the Engine
 
