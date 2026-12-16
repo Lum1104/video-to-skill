@@ -12,6 +12,9 @@ from playwright.sync_api import Page, sync_playwright
 WIDTH, HEIGHT, FPS, SECONDS = 1920, 1080, 30, 30
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 ASSETS = ("hud.png", "video-frame.png")
+MONO_FONT = Path(
+    "/System/Applications/Utilities/Terminal.app/Contents/Resources/Fonts/SF-Mono-Regular.otf"
+)
 
 
 def film_document(assets: Path) -> str:
@@ -21,10 +24,18 @@ def film_document(assets: Path) -> str:
         for name in ASSETS
     }
     source = Path(__file__).parent / "promo"
+    # 字体只嵌入本机的临时渲染页面, 不把系统字体文件加入仓库。
+    mono = base64.b64encode(MONO_FONT.read_bytes()).decode()
+    style = (
+        '@font-face {font-family: "SF Mono"; src: url(data:font/otf;base64,'
+        + mono
+        + ') format("opentype"); font-weight: 400;}'
+        + (source / "film.css").read_text(encoding="utf-8")
+    )
     return (
         (source / "film.html")
         .read_text(encoding="utf-8")
-        .replace("__STYLE__", (source / "film.css").read_text(encoding="utf-8"))
+        .replace("__STYLE__", style)
         .replace("__TIMELINE__", (source / "timeline.js").read_text(encoding="utf-8"))
         .replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
     )
@@ -37,10 +48,28 @@ def seek(page: Page, second: float | str) -> None:
 
 def check_layout(page: Page) -> list[str]:
     return list(
-        page.evaluate("""() => [...document.querySelectorAll('h1,h2,h3,code,.hosts,.measurement-note,.outro-note')]
-      .filter(el => getComputedStyle(el).visibility === 'visible')
-      .filter(el => {const r=el.getBoundingClientRect(); return r.left < 0 || r.top < 0 || r.right > 1921 || r.bottom > 1081 || el.scrollWidth > el.clientWidth+1 && el.clientWidth > 0;})
-      .map(el => el.textContent)""")
+        page.evaluate("""() => {
+          const issues = [];
+          const walker = document.createTreeWalker(document.querySelector('#stage'), NodeFilter.SHOW_TEXT);
+          while (walker.nextNode()) {
+            const node = walker.currentNode, el = node.parentElement;
+            if (!node.textContent.trim() || getComputedStyle(el).visibility !== 'visible') continue;
+            const range = document.createRange(); range.selectNodeContents(node);
+            for (const rect of range.getClientRects()) {
+              if (rect.left < -1 || rect.top < -1 || rect.right > 1921 || rect.bottom > 1081) issues.push(node.textContent);
+              const container = el.closest('.tile,.titlebar,.status-list > div,.install,.hero-flow > div,.terminal-input,.mac-window,.saved-pill');
+              if (container) {
+                const bounds = container.getBoundingClientRect();
+                if (rect.left < bounds.left-1 || rect.right > bounds.right+1 || rect.top < bounds.top-1 || rect.bottom > bounds.bottom+1) issues.push(node.textContent);
+              }
+            }
+          }
+          for (const bar of document.querySelectorAll('.titlebar')) {
+            if (getComputedStyle(bar).visibility !== 'visible') continue;
+            if (bar.lastElementChild.getBoundingClientRect().left < bar.firstElementChild.getBoundingClientRect().right+16) issues.push(bar.textContent);
+          }
+          return [...new Set(issues)];
+        }""")
     )
 
 
@@ -69,12 +98,21 @@ def main() -> None:
         client.send("DOM.enable")
         client.send("CSS.enable")
         root = client.send("DOM.getDocument")["root"]["nodeId"]
-        node = client.send("DOM.querySelector", {"nodeId": root, "selector": ".intro-copy h1"})[
-            "nodeId"
-        ]
-        seek(page, 2)
-        report["fonts"] = client.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]
-        assert report["fonts"], "Chrome did not report rendered fonts"
+        report["fonts"] = {}
+        for selector, second in (
+            (".intro-copy h1", 2),
+            (".intro-copy p", 2),
+            (".install code", 29),
+        ):
+            seek(page, second)
+            node = client.send("DOM.querySelector", {"nodeId": root, "selector": selector})[
+                "nodeId"
+            ]
+            fonts = client.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]
+            assert fonts, "Chrome did not report rendered fonts"
+            assert all("SF" in font["postScriptName"] for font in fonts), fonts
+            report["fonts"][selector] = fonts
+        assert not page.evaluate(r"() => /\p{Script=Han}/u.test(document.body.textContent)")
         for second in (2, 5, 9, 13, 15, 18, 21, 24, 28):
             seek(page, second)
             assert not check_layout(page), check_layout(page)
@@ -101,7 +139,14 @@ def main() -> None:
                     str(FPS),
                     "-i",
                     "pipe:0",
-                    "-an",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=48000:cl=stereo",
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0",
                     "-c:v",
                     "libx264",
                     "-preset",
@@ -110,6 +155,12 @@ def main() -> None:
                     "17",
                     "-pix_fmt",
                     "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "32k",
+                    "-t",
+                    str(SECONDS),
                     "-movflags",
                     "+faststart",
                     str(target),
@@ -164,9 +215,9 @@ def main() -> None:
                 [
                     "ffprobe",
                     "-v",
-                    "error",
+                    "trace",
                     "-show_entries",
-                    "stream=codec_name,width,height,r_frame_rate,nb_frames:format=duration,size",
+                    "stream=codec_type,codec_name,profile,width,height,pix_fmt,r_frame_rate,nb_frames,duration,sample_rate,channels:format=duration,size",
                     "-of",
                     "json",
                     str(target),
@@ -176,14 +227,29 @@ def main() -> None:
                 check=True,
             )
             report["video"] = json.loads(probe.stdout)
-            stream = report["video"]["streams"][0]
+            streams = report["video"]["streams"]
+            stream = next(item for item in streams if item["codec_type"] == "video")
             assert (
                 stream["width"],
                 stream["height"],
                 stream["r_frame_rate"],
                 stream["nb_frames"],
             ) == (WIDTH, HEIGHT, "30/1", "900")
+            assert stream["codec_name"] == "h264" and stream["pix_fmt"] == "yuv420p"
+            audio = next(item for item in streams if item["codec_type"] == "audio")
+            assert (
+                audio["codec_name"],
+                audio["profile"],
+                audio["sample_rate"],
+                audio["channels"],
+            ) == ("aac", "LC", "48000", 2)
+            assert float(audio["duration"]) == float(stream["duration"]) == SECONDS
             assert float(report["video"]["format"]["duration"]) == SECONDS
+            # 使用 FFprobe 的容器读取记录检查索引位置。
+            report["faststart"] = (
+                0 <= probe.stderr.find("type:'moov'") < probe.stderr.find("type:'mdat'")
+            )
+            assert report["faststart"], "MP4 metadata must precede media data"
         browser.close()
     (args.review / "render-report.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"

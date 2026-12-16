@@ -1,4 +1,4 @@
-:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; color: #1d1d1f; background: #f5f5f7; -webkit-font-smoothing: antialiased; }
+:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; color: #1d1d1f; background: #f5f5f7; -webkit-font-smoothing: antialiased; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 #stage { width: 1920px; height: 1080px; position: relative; overflow: hidden; background: #f5f5f7; }
@@ -8,7 +8,7 @@ body { margin: 0; }
 .app-icon i:last-child { width: 65%; }
 .scene { position: absolute; inset: 0; opacity: 0; visibility: hidden; }
 h1,h2,h3,p { margin: 0; }
-h1,h2,h3 { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif; }
+h1,h2,h3 { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif; }
 .intro-copy { position: absolute; top: 240px; width: 100%; text-align: center; }
 .intro-copy h1 { font-size: 105px; line-height: 1.18; font-weight: 650; letter-spacing: -4.5px; }
 .intro-copy p { margin-top: 40px; color: #86868b; font-size: 37px; letter-spacing: -.8px; }
@@ -93,9 +93,9 @@ kbd { display: inline-flex; justify-content: center; align-items: center; min-wi
 .install { grid-column: 1 / 3; border-radius: 22px; position: relative; display: flex; justify-content: center; align-items: center; background: linear-gradient(120deg,#303034,#202022); box-shadow: 0 16px 40px #00000010, inset 0 1px 0 #ffffff20; color: #f5f5f7; }
 .install code { font: 23px "SF Mono", Menlo, monospace; }
 .outro-note { position: absolute; top: 1008px; width: 100%; text-align: center; font-size: 16px; color: #86868b; }
-.hero-copy { position: absolute; left: 86px; top: 216px; }
-.hero-copy h1 { font-size: 94px; line-height: 1.18; font-weight: 650; letter-spacing: -4px; }
-.hero-copy p { font-size: 31px; line-height: 1.55; color: #86868b; margin-top: 30px; }
+.hero-copy { position: absolute; left: 86px; top: 216px; width: 700px; }
+.hero-copy h1 { font-size: 88px; line-height: 1.18; font-weight: 650; letter-spacing: -4px; }
+.hero-copy p { font-size: 30px; line-height: 1.55; color: #86868b; margin-top: 30px; }
 .hero-window { position: absolute; left: 815px; top: 182px; width: 1020px; height: 600px; transform: perspective(1800px) rotateY(-5deg) rotateX(2deg); box-shadow: 0 40px 90px #00000014, 0 5px 15px #00000005; }
 .hero-window img { display: block; width: 100%; }
 .hero-flow { position: absolute; left: 86px; right: 86px; top: 838px; display: flex; align-items: center; gap: 28px; }

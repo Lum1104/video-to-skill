@@ -35,7 +35,7 @@ window.seek = (time) => {
   document.querySelector('#command').textContent = command.slice(0,Math.max(0,Math.floor((time-4.6)*36)));
   document.querySelector('#cursor').style.opacity = time < 7 ? 1 : 0;
   document.querySelector('#ad').style.opacity = time < 7.5 ? 1 : 0;
-  document.querySelector('#ad strong').innerHTML = `${Math.max(1,15-Math.floor(Math.max(0,time-4)*3))}<span>秒</span>`;
+  document.querySelector('#ad strong').innerHTML = `${Math.max(1,15-Math.floor(Math.max(0,time-4)*3))}<span>s</span>`;
   document.querySelector('#scrub-label').style.opacity = time >= 7.5 ? 1 : 0;
   document.querySelector('#playhead').style.left = `${45+30*Math.sin(time*2)}%`;
   const progress = Math.max(0,Math.min(1,(time-4)/10));

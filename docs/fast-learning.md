@@ -60,7 +60,7 @@ These signals help find usable tutorials; they do not certify creator expertise 
 
 Use this prompt:
 
-> 遇到不熟悉的软件操作时，在终端运行 `video-to-skill learn "软件名称 版本 操作系统 具体问题" --hud`，阅读速查卡，确认步骤适用于当前软件，然后继续完成任务。
+> When you encounter an unfamiliar software operation, run `video-to-skill learn "app name, version, operating system, and task" --hud` in the terminal. Read the card, check that the steps apply to your setup, and continue the task.
 
 The card is a local HTML page with large text, high contrast, highlighted shortcuts, timestamp links, and up to three operation frames. Every supported menu, verification, and recovery field is visible immediately, with separate colored labels. Absent fields are omitted and explained once in the footer. Clicking a frame opens the full image. No server, remote fonts, scripts, or analytics are needed.
 

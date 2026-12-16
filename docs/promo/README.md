@@ -4,7 +4,7 @@
 
 [README hero](../video2skill-apple-hero.png) · [Overview poster](overview.png) · [JPEG poster](poster.jpg) · [Single operation card](operation.png)
 
-All graphics are rendered from HTML/CSS in Chrome, using the Mac's native San Francisco and PingFang fonts. The card, README hero, overview poster, and film share a light canvas, white rounded cards, physical keycaps, and restrained blue and green accents. The right side uses a real YouTube search, downloaded captions, sparse video frames, and a screenshot of the generated card. The measurement record identifies the selected tutorial and its creator. Full video and caption files remain in the ignored private workspace.
+All graphics are rendered from HTML/CSS in Chrome. All copy is in English, using the Mac's native San Francisco fonts and SF Mono for commands. The card, README hero, overview poster, and film share a light canvas, white rounded cards, physical keycaps, and restrained blue and green accents. The right side uses a real YouTube search, downloaded captions, sparse video frames, and a screenshot of the generated card. The measurement record identifies the selected tutorial and its creator. Full video and caption files remain in the ignored private workspace.
 
 The left side illustrates watching a tutorial in a browser. Its advertisement, 6-minute-15-second viewing time, and five-hour weekly allowance are scenario assumptions. They are not measured Skydive behavior or a claim about its current subscription terms. The allowance bar uses the stated arithmetic. The film is silent and labels this distinction on screen.
 
@@ -14,7 +14,7 @@ The test installation uses an isolated Skill directory under the private measure
 
 ## Generate the assets
 
-Requirements: Python 3.11–3.13, FFmpeg, Deno 2.3+ or Node.js 22+ for YouTube acquisition, and Chrome. Install the project's `dev` and `promo` extras. The reference artwork uses macOS system fonts; the renderer records the actual fonts Chrome used.
+Requirements: Python 3.11–3.13, FFmpeg, Deno 2.3+ or Node.js 22+ for YouTube acquisition, and Chrome on macOS. Install the project's `dev` and `promo` extras. The renderer uses macOS system fonts and Terminal's bundled SF Mono, and records the actual fonts Chrome used. Font files are embedded only in the private rendering page, not distributed with the project.
 
 From the repository root, install the project with its `dev` and `promo` extras, then run:
 
@@ -34,6 +34,8 @@ TMPDIR="$PWD/.video-to-skill/promo" .venv/bin/python -m scripts.render_promo \
 
 Use a new `--cache` directory for each first-use measurement. Run the scripts as modules, as shown. The renderer uses the measured numbers directly and controls the browser animation at exact frame times with `cubic-bezier(0.22, 1, 0.36, 1)` easing. Chrome renders all 900 frames as PNGs; FFmpeg encodes them into 1920 × 1080 H.264 at 30 frames per second. It extracts verification frames every three seconds from the finished MP4 and creates a five-second, 800-pixel, 15 fps GIF using a dedicated palette. Review frames and intermediate files stay in the ignored workspace.
 
+The MP4 includes a silent AAC-LC stereo track at 48 kHz, generated with `anullsrc`. Audio and video each last exactly 30 seconds. Encoding uses `yuv420p` and `-movflags +faststart`; the renderer verifies that MP4 metadata precedes the media data. These settings prepare the file for social uploads. A LinkedIn upload is not part of the local verification.
+
 The page sources are [film.html](../../scripts/promo/film.html), [film.css](../../scripts/promo/film.css), and [timeline.js](../../scripts/promo/timeline.js). Add `--stills-only` to render static images and review the composition before encoding the film. The separate README hero is written to `docs/video2skill-apple-hero.png`; `poster.jpg` and `overview.png` use the film's final scene. The product screenshots are `hud.png`, `operation.png`, and `video-frame.png`.
 
 After changing only card styling, repeat the measurement command with `--snapshot-only` and its existing cache to update screenshots. This preserves the recorded timings and adds a separate screenshot timestamp.
@@ -44,7 +46,7 @@ The installation command in the film targets the repository's default branch. Wh
 
 The complete test suite passed 461 tests; eight Windows-specific tests were skipped on macOS. This includes checks for preserving shortcut meaning, HTML escaping, and retaining complete evidence below concise card headings. `ruff check`, `ruff format --check`, strict mypy, and mypy's Windows target passed. The built wheel includes the updated HUD stylesheet.
 
-The renderer asserts H.264 frame dimensions, 30 frames per second, 900 frames, and exactly 30 seconds. It checks text bounds at each scene and records Chrome's actual Chinese and Latin font selection in `render-report.json` under the review directory. Verification frames extracted from the encoded MP4 are reviewed for readable text, spacing, shadows, and visible card content. The measured card has no folded sections or horizontal overflow, and all three actual video images loaded. Styling updates retain the original timing measurements and record a new screenshot timestamp.
+The renderer asserts H.264 frame dimensions, 30 frames per second, 900 frames, matching audio and video durations, and faststart metadata placement. It checks text bounds inside cards, status labels, window titles, and footnotes, and records Chrome's actual heading, body, and command fonts in `render-report.json` under the review directory. Verification frames extracted from the encoded MP4 are reviewed for readable text, spacing, shadows, and visible card content. The measured card has no folded sections or horizontal overflow, and all three actual video images loaded. Styling updates retain the original timing measurements and record a new screenshot timestamp.
 
 ## Attribution
 
