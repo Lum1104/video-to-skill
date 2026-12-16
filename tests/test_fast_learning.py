@@ -311,6 +311,11 @@ def test_save_reports_invalid_drafts(
         ("How to make glass in Blender 4.3", "Blender 4.2 glass tutorial", False),
         ("Blender 4.3 roughness 0.1", "Blender 4.3 roughness 0.2 tutorial", True),
         ("Blender 4.3 glass", "Glass roughness 0.1 in Blender tutorial", True),
+        ("Blender glass roughness 0.1", "Blender glass roughness 0.2 tutorial", True),
+        ("Blender glass opacity 0.5", "Blender glass opacity 0.8 tutorial", True),
+        ("Blender glass radius 1.5", "Blender glass radius 2.5 tutorial", True),
+        ("Roughness 0.1 in Blender 4.3", "Roughness 0.2 in Blender 4.2", False),
+        ("Roughness 0.1 in Blender 4.3", "Roughness 0.2 in Blender 4.3", True),
     ],
 )
 def test_version_filter_preserves_operation_parameters(

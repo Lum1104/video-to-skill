@@ -32,6 +32,43 @@ ACTION_WORDS = re.compile(
     r"switch|change|hold|release|save|render|undo)\b|点击|按下|选择|打开|拖动|设置|输入|添加|连接|切换|撤销",
     re.IGNORECASE,
 )
+OPERATION_PARAMETERS = frozenset(
+    {
+        "alpha",
+        "amount",
+        "angle",
+        "brightness",
+        "contrast",
+        "density",
+        "depth",
+        "distance",
+        "exposure",
+        "gain",
+        "gamma",
+        "height",
+        "intensity",
+        "ior",
+        "metallic",
+        "offset",
+        "opacity",
+        "radius",
+        "rotation",
+        "roughness",
+        "saturation",
+        "scale",
+        "size",
+        "speed",
+        "strength",
+        "thickness",
+        "threshold",
+        "tolerance",
+        "transmission",
+        "value",
+        "volume",
+        "weight",
+        "width",
+    }
+)
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -173,12 +210,20 @@ def rank_metadata(query: str, data: dict[str, Any], language: str) -> Tutorial |
 
 
 def version_evidence(query: str, title: str) -> tuple[set[str], set[str]]:
-    # 查询首先指定软件版本; 后续数字属于操作内容。标题可在任意位置提及软件。
+    # 操作参数不参与版本筛选; 软件版本可出现在查询和标题的任意位置。
     version = r"\d+(?:\.\d+)+"
-    mention = re.search(
-        rf"\b(?P<label>[^\W\d_][\w+-]*)\s+(?:v\s*)?(?P<version>{version})\b",
+    mentions = re.finditer(
+        rf"\b(?P<label>[^\W\d_][\w+-]*)\s+(?P<marker>v\s*)?(?P<version>{version})\b",
         query,
         re.IGNORECASE,
+    )
+    mention = next(
+        (
+            item
+            for item in mentions
+            if item["marker"] or item["label"].casefold() not in OPERATION_PARAMETERS
+        ),
+        None,
     )
     if mention is None:
         return set(), set()
