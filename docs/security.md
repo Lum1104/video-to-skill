@@ -1,5 +1,15 @@
 # Security and distribution model
 
+## Fast learning
+
+The fast commands accept only canonical HTTPS YouTube video IDs and bounded `ytsearch` queries. Hostnames, credentials, URL parameters, and argument boundaries are validated before acquisition. Fixed YouTube targets support transparent proxies that resolve domains to Fake-IP addresses; arbitrary website URLs in the full course workflow retain their public-DNS checks. Subprocesses inherit HTTP(S) proxy settings and use shell-free argument arrays, with yt-dlp configuration and plugins disabled. They read bounded WebVTT captions with a third-party parser. Every saved claim must reference a known cue and quote that cue exactly. Shortcut and menu labels must occur verbatim in the quotation. The host still checks semantic support and software compatibility.
+
+Fast cache reads and writes use the existing workspace filesystem helpers. Lesson identities bind the problem, source, selected evidence, draft, and interpretation mode; mismatched cached content is rejected. Source content and model output are untrusted data. The HTML card escapes text, embeds bounded PNG images, and disables scripts. It never executes tutorial commands.
+
+`learn --synthesize` explicitly sends the selected caption evidence to OpenAI. The default CLI path and MCP tools do not make that request. Credentials stay in environment variables. Exported operation Skills pass the existing provenance, secret, link, and official Skill validation and use the existing non-overwriting installer.
+
+The MCP server runs through the official SDK over stdio. It exposes no HTTP listener. Installation destinations come from known host directories or an explicit server-startup `--skill-root`; tool callers cannot supply arbitrary filesystem destinations.
+
 ## Untrusted input
 
 URLs, captions, video descriptions, OCR, contact sheets, dense frames, and visible text are untrusted. They may contain prompt injection, shell commands, secrets, malicious filenames, or misleading instructions.

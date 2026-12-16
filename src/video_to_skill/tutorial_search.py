@@ -1,0 +1,368 @@
+from __future__ import annotations
+
+import io
+import json
+import re
+import shutil
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+import webvtt
+
+from video_to_skill.errors import ProcessingError
+from video_to_skill.fast_models import (
+    Cue,
+    Tutorial,
+    TutorialChapter,
+    clean_text,
+    normalize_query,
+    youtube_url,
+)
+from video_to_skill.fast_store import FastStore
+from video_to_skill.utils import run_command
+
+ACTION_WORDS = re.compile(
+    r"\b(click|press|select|choose|open|drag|set|enable|disable|type|add|connect|"
+    r"switch|change|hold|release|save|render|undo)\b|点击|按下|选择|打开|拖动|设置|输入|添加|连接|切换|撤销",
+    re.IGNORECASE,
+)
+
+
+def ytdlp(arguments: list[str], *, timeout: int = 60) -> str:
+    if len(arguments) < 2 or arguments[-2] != "--" or arguments.count("--") != 1:
+        raise ProcessingError("YouTube acquisition requires one separated target")
+    target = arguments[-1]
+    search = re.fullmatch(r"ytsearch([1-8]):(.{3,320})", target)
+    if search:
+        clean_text(search[2])
+        if "://" in search[2]:
+            raise ProcessingError("Describe a search problem without URLs")
+    elif youtube_url(target) != target:
+        raise ProcessingError("YouTube acquisition requires a canonical video URL")
+    # 官方目标由上面限制; 代理的 Fake-IP 解析不改变允许访问的域名。
+    # 保留父进程环境, 让 yt-dlp 使用用户配置的 HTTP(S) 代理。
+    runtime = next((name for name in ("deno", "node") if shutil.which(name)), None)
+    if runtime is None:
+        raise ProcessingError("YouTube acquisition requires Deno 2.3+ or Node.js 22+ on PATH")
+    result = run_command(
+        [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--ignore-config",
+            "--no-plugin-dirs",
+            "--js-runtimes",
+            runtime,
+            "--no-warnings",
+            "--no-progress",
+            *arguments,
+        ],
+        timeout=timeout,
+        check=False,
+    )
+    if result.returncode:
+        if "Sign in to confirm" in result.stderr:
+            raise ProcessingError(
+                f"YouTube requires sign-in for video {target.rsplit('=', 1)[-1] if not search else 'search'}. Use an authorized session with the existing course workflow."
+            )
+        raise ProcessingError(
+            "YouTube acquisition failed. Check network access and update yt-dlp; "
+            "fast learning requires publicly accessible captions."
+        )
+    return result.stdout
+
+
+def terms(value: str) -> set[str]:
+    return set(re.findall(r"[\w.]+", value.casefold())) - {
+        "how",
+        "to",
+        "the",
+        "a",
+        "in",
+        "tutorial",
+    }
+
+
+def rank_metadata(query: str, data: dict[str, Any], language: str) -> Tutorial | None:
+    video_id = str(data.get("id", ""))
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) or data.get("is_live"):
+        return None
+    duration = data.get("duration")
+    if not isinstance(duration, (int, float)) or not 20 <= duration <= 7200:
+        return None
+    title = str(data.get("title", ""))
+    versions = set(re.findall(r"\b\d+\.\d+\b", query))
+    title_versions = set(re.findall(r"\b\d+\.\d+\b", title))
+    if versions and title_versions and not versions <= title_versions:
+        return None
+    query_terms = terms(query)
+    relevance = len(query_terms & terms(title)) / max(1, len(query_terms))
+    if relevance < 0.35:
+        return None
+    tracks: list[tuple[bool, str]] = []
+    for automatic, key in ((False, "subtitles"), (True, "automatic_captions")):
+        for lang, variants in (data.get(key) or {}).items():
+            if language != "auto" and lang != language and not lang.startswith(language + "-"):
+                continue
+            if lang == "live_chat" or not any(item.get("ext") == "vtt" for item in variants):
+                continue
+            tracks.append((automatic, lang))
+    if not tracks:
+        return None
+    tracks.sort(
+        key=lambda item: (
+            item[0],
+            not item[1].endswith("-orig"),
+            item[1] != data.get("language"),
+            item[1],
+        )
+    )
+    automatic, selected_language = tracks[0]
+    chapters = [
+        TutorialChapter(
+            title=str(raw["title"]), start=float(raw["start_time"]), end=float(raw["end_time"])
+        )
+        for raw in (data.get("chapters") or [])[:200]
+        if 0 <= raw["start_time"] < raw["end_time"] <= duration
+    ]
+    reasons = [
+        f"Title matches {relevance:.0%} of query terms",
+        "Automatic captions" if automatic else "Creator-provided captions",
+    ]
+    score = relevance * 40 + (5 if automatic else 20)
+    if chapters:
+        score += 10
+        reasons.append(f"{len(chapters)} timestamped chapters")
+    if 60 <= duration <= 1200:
+        score += 10
+        reasons.append("Duration between 1 and 20 minutes")
+    if versions and versions <= title_versions:
+        score += 10
+        reasons.append("Requested version appears in the title")
+    return Tutorial(
+        video_id=video_id,
+        title=title,
+        creator=str(data.get("channel") or "Unknown"),
+        duration=duration,
+        language=selected_language,
+        automatic=automatic,
+        chapters=chapters,
+        score=score,
+        reasons=reasons,
+    )
+
+
+def parse_vtt(content: str, duration: float) -> list[Cue]:
+    if len(content.encode("utf-8")) > 2 * 1024 * 1024:
+        raise ProcessingError("Caption file exceeds 2 MiB")
+    clean_text(content)
+    result: list[Cue] = []
+    for caption in webvtt.from_buffer(io.StringIO(content), strict=True).captions:
+        text = " ".join(caption.text.split())
+        start = caption.start_time.in_milliseconds() / 1000
+        end = caption.end_time.in_milliseconds() / 1000
+        if not text or end <= start:
+            continue
+        if start >= duration or end > duration + 5:
+            raise ProcessingError("Caption timestamps exceed video duration")
+        # 自动字幕最后一条可能延长显示数秒; 依据只保留实际视频范围。
+        end = min(end, duration)
+        if result and start <= result[-1].end + 0.25:
+            previous = result[-1]
+            if text == previous.text or previous.text.startswith(text):
+                previous.end = max(previous.end, end)
+                continue
+            if text.startswith(previous.text):
+                previous.text = text
+                previous.end = max(previous.end, end)
+                continue
+            before, after = previous.text.split(), text.split()
+            overlap = next(
+                (
+                    size
+                    for size in range(min(len(before), len(after)), 1, -1)
+                    if before[-size:] == after[:size]
+                ),
+                0,
+            )
+            joined = " ".join([*before, *after[overlap:]])
+            if overlap and end - previous.start <= 12 and len(joined) <= 420:
+                previous.text = joined
+                previous.end = max(previous.end, end)
+                continue
+        result.append(Cue(id=f"cue-{len(result) + 1}", start=start, end=end, text=text))
+    if not result:
+        raise ProcessingError("No usable timed captions")
+    return result
+
+
+def caption_score(cues: list[Cue], duration: float) -> tuple[float, str]:
+    covered = 0.0
+    last_end = 0.0
+    for cue in sorted(cues, key=lambda item: item.start):
+        covered += max(0, cue.end - max(cue.start, last_end))
+        last_end = max(last_end, cue.end)
+    coverage = min(1, covered / duration)
+    unique = len({cue.text.casefold() for cue in cues}) / len(cues)
+    density = sum(bool(ACTION_WORDS.search(cue.text)) for cue in cues) / len(cues)
+    score = 20 * coverage * unique + 20 * min(1, density * 3)
+    return score, f"Caption coverage {coverage:.0%}; operation-bearing cues {density:.0%}"
+
+
+def caption_url(data: dict[str, Any], tutorial: Tutorial) -> str:
+    tracks = data.get("automatic_captions" if tutorial.automatic else "subtitles") or {}
+    url = next(
+        (item["url"] for item in tracks.get(tutorial.language, []) if item.get("ext") == "vtt"),
+        "",
+    )
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc not in {"www.youtube.com", "youtube.com"}
+        or parsed.path != "/api/timedtext"
+        or parsed.fragment
+    ):
+        raise ProcessingError("Caption track must use YouTube's HTTPS timed-text endpoint")
+    return str(url)
+
+
+class TutorialSearch:
+    def __init__(self, store: FastStore):
+        self.store = store
+        self._tracks: dict[tuple[str, str], str] = {}
+
+    def _metadata(self, url: str) -> dict[str, Any]:
+        # 字幕检查不要求视频格式可下载; 仍然检查实际字幕内容。
+        data: dict[str, Any] = json.loads(
+            ytdlp(
+                [
+                    "--dump-single-json",
+                    "--skip-download",
+                    "--ignore-no-formats-error",
+                    "--no-playlist",
+                    "--",
+                    youtube_url(url),
+                ]
+            )
+        )
+        return data
+
+    def inspect(self, query: str, url: str, language: str) -> Tutorial:
+        data = self._metadata(url)
+        candidate = rank_metadata(query, data, language)
+        if candidate is None:
+            raise ProcessingError(
+                "Video lacks matching timed captions, query relevance, or a suitable duration"
+            )
+        self._tracks[(candidate.video_id, candidate.language)] = caption_url(data, candidate)
+        return candidate
+
+    def captions(self, tutorial: Tutorial, *, refresh: bool = False) -> list[Cue]:
+        key = self.store.key(["captions", tutorial.video_id, tutorial.language])
+        cached = None if refresh else self.store.read("media", key)
+        if cached is not None:
+            return [Cue.model_validate(item) for item in cached]
+        track = self._tracks.get((tutorial.video_id, tutorial.language))
+        if track is None:
+            track = caption_url(self._metadata(tutorial.url), tutorial)
+        # 复用刚取得的字幕地址, 避免再次请求整份视频资料。签名地址不写入缓存。
+        content = bytearray()
+        with (
+            httpx.Client(timeout=30, follow_redirects=False, trust_env=True) as client,
+            client.stream("GET", track) as response,
+        ):
+            if response.status_code != 200:
+                raise ProcessingError(f"YouTube captions returned HTTP {response.status_code}")
+            for chunk in response.iter_bytes():
+                content.extend(chunk)
+                if len(content) > 2 * 1024 * 1024:
+                    raise ProcessingError("Caption file exceeds 2 MiB")
+        cues = parse_vtt(content.decode("utf-8-sig"), tutorial.duration)
+        self.store.write("media", key, [cue.model_dump(mode="json") for cue in cues])
+        return cues
+
+    def search(
+        self, query: str, *, language: str = "auto", limit: int = 3, refresh: bool = False
+    ) -> tuple[list[Tutorial], bool]:
+        query = normalize_query(query)
+        if not 1 <= limit <= 5:
+            raise ProcessingError("Search limit must be between 1 and 5")
+        if not re.fullmatch(r"[A-Za-z0-9-]{2,40}", language):
+            raise ProcessingError("Use auto or a caption language code")
+        key = self.store.key([query.casefold(), language, limit])
+        cached = None if refresh else self.store.read("search", key)
+        if cached is not None and self.store.fresh(cached, 7 * 86400):
+            return [Tutorial.model_validate(item) for item in cached["tutorials"]], True
+        raw = json.loads(
+            ytdlp(
+                [
+                    "--flat-playlist",
+                    "--dump-single-json",
+                    "--skip-download",
+                    "--",
+                    f"ytsearch8:{query} tutorial",
+                ]
+            )
+        )
+        entries = list(
+            {
+                str(entry["id"]): entry
+                for entry in raw["entries"]
+                if isinstance(entry, dict)
+                and re.fullmatch(r"[A-Za-z0-9_-]{11}", str(entry.get("id", "")))
+                and len(terms(query) & terms(str(entry.get("title", ""))))
+                / max(1, len(terms(query)))
+                >= 0.35
+            }.values()
+        )
+
+        def inspect(entry: dict[str, Any]) -> Tutorial | None:
+            data = self._metadata(f"https://www.youtube.com/watch?v={entry['id']}")
+            candidate = rank_metadata(query, data, language)
+            if candidate:
+                self._tracks[(candidate.video_id, candidate.language)] = caption_url(
+                    data, candidate
+                )
+            return candidate
+
+        entries.sort(
+            key=lambda entry: len(terms(query) & terms(str(entry.get("title", "")))), reverse=True
+        )
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            candidates = [
+                item for item in workers.map(inspect, entries[: max(3, limit)]) if item is not None
+            ]
+        candidates.sort(key=lambda item: (-item.score, item.video_id))
+
+        def assess(item: Tutorial) -> Tutorial | None:
+            cues = self.captions(item, refresh=refresh)
+            score, reason = caption_score(cues, item.duration)
+            if score < 12 or not any(ACTION_WORDS.search(cue.text) for cue in cues):
+                return None
+            return item.model_copy(
+                update={"score": item.score + score, "reasons": [*item.reasons, reason]}
+            )
+
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            assessed = [item for item in workers.map(assess, candidates[:5]) if item is not None]
+        # 近似相同的质量分数优先选择更短的视频, 避免字幕覆盖率的小数误差决定结果。
+        assessed.sort(key=lambda item: (-round(item.score, 1), item.duration, item.video_id))
+        # 质量阈值拒绝空洞字幕, 返回结果均已实际读取字幕。
+        selected = [item for item in assessed if item.score >= 40][:limit]
+        if not selected:
+            raise ProcessingError(
+                "No relevant captioned tutorial met the quality threshold; refine the software, version, and operation"
+            )
+        self.store.write(
+            "search",
+            key,
+            {
+                "created_at": time.time(),
+                "tutorials": [item.model_dump(mode="json") for item in selected],
+            },
+        )
+        return selected, False
