@@ -147,9 +147,20 @@ class Lesson(FastModel):
     query: str = Field(min_length=3, max_length=300)
     tutorial: Tutorial
     cues: list[Cue] = Field(min_length=1, max_length=160)
-    draft: Draft
-    mode: Literal["excerpts", "host", "model"]
+    draft: Draft | None
+    mode: Literal["pending", "excerpts", "host", "model"]
     created_at: float = Field(gt=0)
+
+    @property
+    def ready(self) -> bool:
+        return self.mode == "host" and self.draft is not None
+
+    def require_draft(self) -> Draft:
+        if not self.ready or self.draft is None:
+            raise ProcessingError(
+                "Operation requires a host subagent draft; submit-operation before using or saving it"
+            )
+        return self.draft
 
     @model_validator(mode="after")
     def grounded(self) -> Lesson:
@@ -158,6 +169,12 @@ class Lesson(FastModel):
             raise ValueError("Duplicate caption identifiers")
         if any(cue.end > self.tutorial.duration + 1 for cue in self.cues):
             raise ValueError("Caption extends beyond the video")
+        if self.mode == "pending":
+            if self.draft is not None:
+                raise ValueError("Pending evidence cannot contain an authored draft")
+            return self
+        if self.draft is None:
+            raise ValueError("An authored lesson requires a draft")
         for step in self.draft.steps:
             for claim in step.claims():
                 cue = by_id.get(claim.cue_id)
@@ -169,3 +186,8 @@ class Lesson(FastModel):
                         "Shortcuts and menu labels must appear verbatim in their evidence"
                     )
         return self
+
+
+class OperationResult(FastModel):
+    lesson_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    draft: Draft

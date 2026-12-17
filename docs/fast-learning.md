@@ -1,6 +1,6 @@
 # Learn an operation and keep it
 
-The fast commands accept a problem such as `Blender 4.3 glass dispersion`. They search YouTube, inspect actual captions, select relevant time windows, and return a reusable operation card. Use the [video and course workflow](../README.md#build-a-skill-from-videos-or-courses) to build Skills from complete source material.
+The fast commands accept a problem such as `Blender 4.3 glass dispersion`. They search YouTube, inspect actual captions, and prepare an evidence packet for a native host subagent. The host dispatches the worker, and the engine validates its result before making the operation available for cards, installation, and reuse. Use the [video and course workflow](../README.md#build-a-skill-from-videos-or-courses) to build Skills from complete source material.
 
 ## Installation
 
@@ -11,44 +11,51 @@ uv tool install .
 video-to-skill --help
 ```
 
-Python 3.11–3.13 is required. FFmpeg is required for video frames. YouTube extraction also requires Deno 2.3+ or Node.js 22+ on PATH; the accompanying JavaScript support package is installed automatically. The MCP SDK and WebVTT parser are installed with the package. Search and caption learning need network access and publicly accessible captions. The fast path does not import browser cookies or start ASR.
+Python 3.11–3.13 is required. FFmpeg is required for video frames. YouTube extraction also requires Deno 2.3+ or Node.js 22+ on PATH; the accompanying JavaScript support package is installed automatically. The MCP SDK and WebVTT parser are installed with the package. Search and caption learning need network access and publicly accessible captions. Authoring requires a host with native subagent tools, such as Claude Code or Codex. The fast path does not import browser cookies or start ASR.
 
 ## Commands
 
 ```bash
 video-to-skill search "Blender 4.3 glass dispersion" --language en --limit 3
 video-to-skill learn "Blender 4.3 glass dispersion" --json
-video-to-skill learn "Blender 4.3 glass dispersion" --hud --save codex
+```
+
+When learning returns `actions-required`, the host dispatches the returned `operation-author` action to a native subagent. The worker reads `task.json`, `packet.json`, and `result-schema.json` at `task_path`, writes the result to the specified output path, and submits it:
+
+```bash
+video-to-skill tutorial-frame LESSON_ID --cue-id cue-1 --cache CACHE
+video-to-skill submit-operation LESSON_ID TASK_PATH/output/result.json --cache CACHE
+```
+
+Frame inspection is available when the worker needs visual context. After submission returns `ready`:
+
+```bash
+video-to-skill save READY_LESSON_ID --host codex --cache CACHE
+video-to-skill hud READY_LESSON_ID --cache CACHE
 video-to-skill recall "Blender 4.3 glass"
-video-to-skill save LESSON_ID --host claude --name blender-glass
-video-to-skill hud LESSON_ID --headless --no-frames
 video-to-skill install-helper --host codex
 video-to-skill mcp
 ```
 
 All fast commands accept `--cache DIRECTORY`. `save` and `install-helper` accept `--project` for the current project's Skill directory. `learn --url HTTPS_YOUTUBE_VIDEO_URL` selects a specific video; relevance, duration, and captions are still checked. Use `--refresh` on `search` or `learn` to acquire current evidence.
 
-## What the card means
+## Native authoring and operation cards
 
-Without `--synthesize`, a card contains literal operation excerpts selected from the captions. Adjacent actions about the same subject form a group. Selection preserves the beginning and end, then distributes the remaining excerpts across the selected time range, favoring shortcuts and menu references. Up to eight excerpts appear in source order. Written combinations such as `cTrL + SHIFT + b`, `Control plus B`, and `command shift s` retain their original spelling. The evidence packet retains up to 160 cues and 24,000 characters from relevant windows and their neighbors. A long operation can require reading the packet or using the full course workflow.
+The engine stores source evidence with a pending state and returns a `dispatch-agent` action. Its persistent task contains the query, source metadata, up to 160 cues and 24,000 characters from relevant windows and their neighbors, authoring instructions, and an `OperationResult` schema. The host dispatches an `operation-author` subagent with the supplied persona and task path. The worker reads these files directly and organizes up to eight grounded steps.
 
 Each step has an action and optional shortcut, menu, verification, and recovery claims. Every claim carries a caption ID and exact quote. The engine checks these references and requires shortcut and menu text to occur verbatim in the quotation. The host must check semantic support and application compatibility. An exact citation alone cannot establish that a paraphrase is correct.
 
-Codex, Claude, and Cursor can interpret the packet using the active host model. They can submit a `draft` to the MCP `save_skill` tool or write the draft to a file and run:
-
-```bash
-video-to-skill save LESSON_ID --host codex --draft ./operation-draft.json
-```
-
-The returned `draft_schema` specifies the complete format. A claim looks like this:
+The worker writes a JSON object with the exact task `lesson_id` and a `draft` matching the result schema, then calls `submit-operation`. MCP hosts submit the same object as `result` to `submit_operation`. A claim inside the draft looks like this:
 
 ```json
 {"text":"Ctrl+S","cue_id":"cue-2","quote":"Press Ctrl+S to save the scene."}
 ```
 
-Use actual cue IDs and quotes from the lesson. Leave unsupported fields `null`. The refined operation is remembered locally and is available through `recall` and subsequent matching `learn` requests.
+Use actual cue IDs and quotes from the packet. Leave unsupported fields `null`; if the evidence cannot support the requested operation, the worker reports a blocker. The engine validates the task identity, structure, and every citation before recording a ready result. Repeating the same submission is idempotent. A different result for an already submitted task is rejected; revisions use the current ready lesson ID. Interrupted request updates recover through the saved result receipt.
 
-For standalone model organization, configure `OPENAI_API_KEY` in the environment and add `--synthesize`. This makes one request to OpenAI with the problem, bounded caption evidence, and output schema. `--model` selects the model; the default is `gpt-4.1-mini`. Provider failures stop processing. Keys are not stored in the lesson or Skill. MCP learning does not enable this provider call.
+Pending evidence and legacy excerpt or provider-generated cards require host authoring before rendering or installation. `recall` returns ready operations. `learn --hud --save HOST` defers the requested output while authoring is pending; after submission, repeat the request using its returned `resume` fields with refresh disabled. Cached ready lessons can be displayed and installed directly.
+
+Authoring runs through the host's existing model session and native subagent tools. If those tools are unavailable, the host reports the missing capability and stops. The main agent waits for a ready result, saves it for the appropriate host, applies relevant steps to the ongoing task, and verifies the actual result. Ready status establishes validated guidance, not successful execution in the target application.
 
 ## How tutorial selection works
 
@@ -60,7 +67,7 @@ These signals help find usable tutorials; they do not certify creator expertise 
 
 Agents that work through the screen, including Skydive, can read the local operation card. Use this prompt:
 
-> When you encounter an unfamiliar software operation, run `video-to-skill learn "app name, version, operating system, and task" --hud` in the terminal. Read the card, check that the steps apply to your setup, and continue the task.
+> When you encounter an unfamiliar software operation, invoke the video-to-skill Skill with the application, version, operating system, and task. Dispatch its native authoring action, wait for the validated result, then open the ready lesson with `video-to-skill hud LESSON_ID`. Check that the steps apply to your setup and continue the task.
 
 The card is a local HTML page with large text, high contrast, highlighted shortcuts, timestamp links, and up to three operation frames. Every supported menu, verification, and recovery field is visible immediately, with separate colored labels. Absent fields are omitted and explained once in the footer. Clicking a frame opens the full image. No server, remote fonts, scripts, or analytics are needed.
 
@@ -110,10 +117,11 @@ The `install-helper` commands are optional. They install the `learn-software-ope
 | Tool | Purpose |
 | --- | --- |
 | `search_tutorials` | Find and rank captioned tutorials |
-| `learn_operation` | Return the card, bounded evidence, and draft schema |
+| `learn_operation` | Prepare a native authoring task or return a ready cached operation |
+| `submit_operation` | Validate the worker result and mark the operation ready |
 | `recall_skills` | Search locally learned operations |
-| `tutorial_frame` | Return an actual image at a selected operation timestamp |
-| `save_skill` | Validate and install the remembered operation |
+| `tutorial_frame` | Read a source frame by cue ID while authoring or by step after submission |
+| `save_skill` | Install a ready operation as a reusable Skill |
 
 ### Desktop control with Freefall
 
@@ -125,13 +133,13 @@ claude mcp add video-to-skill -- video-to-skill mcp
 video-to-skill install-helper --host claude
 ```
 
-The host learns with `learn_operation`, uses Freefall's screen and action tools, verifies the result, and retains the supported procedure. Freefall's own documentation describes this shared-host arrangement through its [MCP server](https://github.com/walidboulanouar/freefall#use-it-from-other-agents-mcp).
+The host calls `learn_operation`, dispatches the native authoring task, and submits the result with `submit_operation`. After the operation is ready, it can save the Skill and use Freefall's screen and action tools to apply the procedure and verify the result. Freefall's own documentation describes this shared-host arrangement through its [MCP server](https://github.com/walidboulanouar/freefall#use-it-from-other-agents-mcp).
 
 ## Cache, storage, and safety
 
-Search results expire after seven days. Caption caches and learned operations remain available locally. An identical learned request reads a small local record and makes no network or model call. `learn --refresh` reacquires captions and saves a new content-addressed lesson. Software-version changes should be included in the question. This is not a promise of literal zero elapsed time or a measured 100× speedup.
+Search results expire after seven days. Caption caches, authoring tasks, and ready operations remain available locally. An identical ready request reads its local record. Pending requests return the same durable task until the worker result is submitted. `learn --refresh` reacquires evidence; changed evidence creates a new authoring task, while an unchanged evidence packet reuses its validated result. Software-version changes should be included in the question.
 
-Default storage uses the platform's `video-to-skill/fast` cache directory. Files are written through the repository's secure filesystem helpers. Cache identifiers are fixed-length hashes, symbolic links are rejected, and reads have size limits. Cache keys distinguish caption language, selected source, extraction mode, and model.
+Default storage uses the platform's `video-to-skill/fast` cache directory. Files are written through the repository's secure filesystem helpers. Cache identifiers are fixed-length hashes, symbolic links are rejected, and reads have size limits. Request keys distinguish the query, caption language, selected source, and authoring protocol. Lesson identifiers bind the source evidence and submitted draft. Result receipts preserve request mappings across restarts and reject references to unrelated evidence.
 
 Skills are installed under `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, or `~/.copilot/skills`. Packages contain `SKILL.md`, `reference.md`, `provenance.json`, and any retained sparse frame assets. The normal provenance, secret, link, and official Skill validation runs before installation. Identical content is reused. Different existing content, including human edits, produces a conflict and is preserved.
 
@@ -139,6 +147,6 @@ Remote input is limited to canonical HTTPS YouTube video IDs and bounded `ytsear
 
 ## Verification
 
-`tests/test_fast_learning.py` covers actual caption parsing, ranking, timestamp bounds, cache persistence, reference validation, safe installation, headless HTML output, FFmpeg frame extraction, and a real MCP SDK client connected to a server subprocess. Offline caption fixtures and generated color video exercise deterministic behavior. Live search and paid synthesis are separate acceptance checks; offline success does not establish their availability or speed.
+`tests/test_fast_learning.py` covers actual caption parsing, ranking, timestamp bounds, persistent authoring tasks, submission validation, replay and recovery, pending-state gates, safe installation, headless HTML output, FFmpeg frame extraction, and a real MCP SDK client connected to a server subprocess. Offline caption fixtures and generated color video exercise deterministic behavior. Live search and actual native subagent execution are separate acceptance checks; offline success does not establish their availability or speed.
 
 The [recorded live run and generated video](promo/README.md) include real YouTube frames, the operation card, separate first-use and reuse measurements, and commands for reproducing the assets. The browser-watching side of the film is labeled as a scenario illustration.

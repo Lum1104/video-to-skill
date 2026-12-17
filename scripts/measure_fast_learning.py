@@ -58,12 +58,13 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--chrome", required=True)
     parser.add_argument("--snapshot-only", action="store_true")
+    parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     if args.snapshot_only:
         receipt_path = args.output / "measurement.json"
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         store = FastStore(args.cache)
-        lesson = store.lesson(receipt["lesson_id"])
+        lesson = store.current_lesson(receipt["lesson_id"])
         assert lesson.query == args.query == receipt["query"]
         receipt["layout"] = snapshot(render_hud(store, lesson), args.output, args.chrome)
         receipt["snapshot_at"] = datetime.now(UTC).isoformat()
@@ -71,15 +72,30 @@ def main() -> None:
             json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         return
-    if args.cache.exists():
+    if args.cache.exists() and not args.resume:
         raise ValueError("Use a new cache directory for a first-use measurement")
     args.output.mkdir(parents=True, exist_ok=True)
     store = FastStore(args.cache)
     learner = FastLearner(store)
-    started = time.perf_counter()
-    lesson, hit = learner.learn(args.query, language="en")
-    cold = time.perf_counter() - started
-    assert not hit
+    acquisition_path = store.root / "acquisition.json"
+    if not args.resume:
+        started = time.perf_counter()
+        lesson, hit = learner.learn(args.query, language="en")
+        cold = time.perf_counter() - started
+        assert not hit
+        store.workspace.write_json(
+            acquisition_path,
+            {"query": args.query, "lesson_id": lesson.id, "acquisition_seconds": cold},
+            overwrite=False,
+        )
+        print(json.dumps(learner.response(lesson, cache_hit=False), ensure_ascii=False, indent=2))
+        return
+    acquisition = json.loads(store.workspace.read_file_bytes(acquisition_path, max_bytes=4096))
+    if acquisition["query"] != args.query:
+        raise ValueError("Resume query must match the measured acquisition")
+    lesson = store.current_lesson(acquisition["lesson_id"])
+    lesson.require_draft()
+    cold = acquisition["acquisition_seconds"]
     started = time.perf_counter()
     hud = render_hud(store, lesson)
     frame_seconds = time.perf_counter() - started
@@ -122,6 +138,8 @@ def main() -> None:
         "automatic_captions": lesson.tutorial.automatic,
         "lesson_id": lesson.id,
         "cold_seconds": round(cold, 3),
+        "cold_scope": "Tutorial search and evidence acquisition; native subagent authoring is excluded",
+        "authoring": "Native host subagent; duration is not measured by this script",
         "frames_seconds": round(frame_seconds, 3),
         "warm_median_seconds": round(statistics.median(samples), 6),
         "warm_min_seconds": round(min(samples), 6),

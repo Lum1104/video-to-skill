@@ -7,7 +7,7 @@ description: "Learn unfamiliar software operations from video tutorials, or turn
 
 # Video-to-Skill
 
-For a blocked software operation, read [Fast learning](references/fast-learning.md). Recall local knowledge, acquire a bounded evidence packet, interpret it in the host, and save the grounded operation. For a full video or course, follow the workflow below.
+For a blocked software operation, read [Fast learning](references/fast-learning.md). Recall ready local knowledge, acquire evidence, dispatch the returned task to a native host subagent, and validate its result before saving or applying the operation. For a full video or course, follow the workflow below.
 
 Own the complete workflow from source discovery through installation of one or more focused, reusable Skills—not a transcript summary.
 
@@ -25,7 +25,7 @@ $video-to-skill <URL>     # Codex
 - **Output language**: Infer one canonical artifact language from the user's request/conversation language (or honor an explicit language). Keep this separate from source caption/ASR `--language`.
 - **Analysis depth**: Use `--analysis-depth auto` by default (selects `standard` or `deep` from duration, item count, chapters, captions, and visual signals). Use `archival` only when the user explicitly accepts its higher private storage boundary.
 - **No silent overwrites**: Never overwrite an existing different Skill or discard human edits. Update/fold-in into an existing Skill requires explicit `--force` or a new Skill name.
-- **Division of labor**: The course engine owns acquisition, packets, task state, validation, compilation, rendering, and installation. The host main agent dispatches native workers for `Analyze → Decompose → Author → Review`. Fast learning uses the host model by default; standalone `learn --synthesize` explicitly opts into a separate provider call.
+- **Division of labor**: The engine owns acquisition, task packets, validation, compilation, rendering, and installation. The host main agent dispatches native workers for `Analyze → Decompose → Author → Review` and for fast learning's `operation-author` task. Operation learning returns `actions-required` until the worker result is submitted and validated. Use the host's subagent tools; the learning engine does not call a model provider. If native subagents are unavailable, report that requirement and stop this workflow.
 
 ## Start the Engine
 

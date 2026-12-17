@@ -6,7 +6,7 @@ The fast commands accept only canonical HTTPS YouTube video IDs and bounded `yts
 
 Fast cache reads and writes use the existing workspace filesystem helpers. Lesson identities bind the problem, source, selected evidence, draft, and interpretation mode; mismatched cached content is rejected. Source content and model output are untrusted data. The HTML card escapes text, embeds bounded PNG images, and disables scripts. It never executes tutorial commands.
 
-`learn --synthesize` explicitly sends the selected caption evidence to OpenAI. The default CLI path and MCP tools do not make that request. Credentials stay in environment variables. Exported operation Skills pass the existing provenance, secret, link, and official Skill validation and use the existing non-overwriting installer.
+Operation authoring runs in a native subagent dispatched by the active host, under that host's model and data policy. The learning engine prepares task files and validates submitted results. Pending evidence cannot be rendered or installed, and recall returns ready operations. Submission binds the worker result to an immutable source lesson and records a durable receipt. Exported operation Skills pass the existing provenance, secret, link, and official Skill validation and use the existing non-overwriting installer.
 
 The MCP server runs through the official SDK over stdio. It exposes no HTTP listener. Installation destinations come from known host directories or an explicit server-startup `--skill-root`; tool callers cannot supply arbitrary filesystem destinations.
 

@@ -428,7 +428,7 @@ For the focused search, fast-learning, HUD, and MCP checks:
 pytest tests/test_fast_learning.py
 ```
 
-These checks include a real MCP SDK client/server subprocess and FFmpeg frame extraction. They use local caption fixtures and generated media; live YouTube access and optional paid synthesis require separate acceptance runs. See [Fast learning](fast-learning.md) for the command and evidence contracts.
+These checks include a real MCP SDK client/server subprocess, the pending-to-ready authoring lifecycle, submission recovery, and FFmpeg frame extraction. They use local caption fixtures and generated media; live YouTube access and execution by a native host subagent require separate acceptance runs. See [Fast learning](fast-learning.md) for the command and evidence contracts.
 
 Run the same static and test checks used by the project:
 

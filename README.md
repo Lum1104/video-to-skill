@@ -73,19 +73,18 @@ No second tutor Skill is needed.
 
 ### Learn a software operation
 
-Describe the application and operation you need help with, including the version and operating system when relevant. The learning commands search YouTube tutorials with publicly accessible captions and extract relevant, timestamped operation excerpts. Your agent can use the accompanying source evidence to organize the steps for your task.
+Describe the application and operation you need help with, including the version and operating system when relevant. Your agent searches YouTube tutorials with publicly accessible captions, then dispatches a native subagent to organize the relevant evidence into an operation with timestamped references.
 
-To use the commands directly, install from a checkout with `uv tool install .`, then run:
+Invoke the installed Skill:
 
-```bash
-video-to-skill learn "Blender bevel tool"
-video-to-skill learn "Blender bevel tool" --hud --save codex
-video-to-skill recall "Blender bevel"
-```
+| Host | Example |
+| --- | --- |
+| Claude Code | `/video-to-skill Learn Blender's bevel tool and save it as a reusable Skill.` |
+| Codex | `$video-to-skill Learn Blender's bevel tool and save it as a reusable Skill.` |
 
-`--hud` opens a local operation card with timestamp links, shortcuts supported by the captions, and up to three video frames. `--save codex` installs the operation as a reusable Skill; use `--save claude` or `--save cursor` for those hosts. `recall` searches learned operations locally. Repeating the same learning request reuses the stored lesson; `--refresh` fetches current evidence.
+The engine validates the subagent's result before the operation can be displayed, installed, or recalled. The operation card shows timestamp links, supported shortcuts, and up to three video frames. The main agent can then apply the steps to your task and verify the result. Saved operations remain available for later use.
 
-The default card contains original caption excerpts. Your agent can refine them using the source evidence; optional `--synthesize` calls OpenAI with your `OPENAI_API_KEY` to organize the steps. See the [operation-learning guide](docs/fast-learning.md) for runtime requirements, saving refined steps, and card options.
+Authoring uses your host's existing model through its native subagent tools. The [operation-learning guide](docs/fast-learning.md) covers the CLI and MCP task protocol, runtime requirements, local recall, and card options.
 
 ### Connect your agent through MCP
 

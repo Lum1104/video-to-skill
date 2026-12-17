@@ -73,19 +73,18 @@ npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent cl
 
 ### 学习具体的软件操作
 
-描述需要使用的软件和具体操作，必要时注明软件版本与操作系统。学习命令会搜索具有公开字幕的 YouTube 教程，提取相关操作的字幕片段并保留时间戳。助手可以结合这些原始证据，整理适用于当前任务的操作步骤。
+描述需要使用的软件和具体操作，必要时注明软件版本与操作系统。助手会搜索具有公开字幕的 YouTube 教程，再通过宿主的原生工具启动 subagent，结合相关证据整理操作步骤，并保留时间戳和来源引用。
 
-如果需要直接使用命令，在仓库目录运行 `uv tool install .` 安装，然后执行：
+直接调用已经安装的 Skill：
 
-```bash
-video-to-skill learn "Blender bevel tool"
-video-to-skill learn "Blender bevel tool" --hud --save codex
-video-to-skill recall "Blender bevel"
-```
+| 工具 | 示例 |
+| --- | --- |
+| Claude Code | `/video-to-skill 学习 Blender 的倒角工具，并保存为可复用的 Skill。` |
+| Codex | `$video-to-skill 学习 Blender 的倒角工具，并保存为可复用的 Skill。` |
 
-`--hud` 会打开本地操作卡片，展示时间戳链接、字幕中有依据的快捷键，以及最多三张视频画面。`--save codex` 将操作安装为可复用的 Skill；Claude Code 和 Cursor 分别使用 `--save claude` 和 `--save cursor`。`recall` 可以从本地查找学过的操作，相同的学习请求会复用已保存的结果；需要更新证据时使用 `--refresh`。
+引擎会校验 subagent 提交的结果，通过后才能展示操作卡片、安装 Skill 或作为已学操作检索。操作卡片包含时间戳链接、有来源依据的快捷键，以及最多三张视频画面。主助手随后可以把步骤应用到当前任务，并验证实际结果；已经保存的操作可以在后续任务中复用。
 
-默认卡片保留原始字幕片段，助手可以结合来源证据进一步整理；可选的 `--synthesize` 会使用你配置的 `OPENAI_API_KEY` 调用 OpenAI 整理步骤。运行环境要求、整理结果的保存方式和卡片选项见[操作学习指南](docs/fast-learning.md)。
+整理过程通过宿主的原生 subagent 工具使用现有模型能力。CLI 与 MCP 的任务流程、运行环境要求、本地查找和卡片选项见[操作学习指南](docs/fast-learning.md)。
 
 ### 通过 MCP 接入助手
 

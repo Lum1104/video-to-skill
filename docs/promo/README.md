@@ -8,7 +8,7 @@ All graphics are rendered from HTML/CSS in Chrome. All copy is in English, using
 
 The left side illustrates watching a tutorial in a browser. Its advertisement, 6-minute-15-second viewing time, and five-hour weekly allowance are scenario assumptions. They are not measured Skydive behavior or a claim about its current subscription terms. The allowance bar uses the stated arithmetic. The film is silent and labels this distinction on screen.
 
-First-use timing covers search, candidate inspection, caption downloads, and step extraction from an empty application cache. Frame acquisition and card generation are measured separately. Local reuse is the median of 50 in-process calls; a separate measurement includes starting the command. Network failures stop the measurement. A successful run is not an availability or latency guarantee. No paid model was used.
+The bundled recording measures search, candidate inspection, caption downloads, and deterministic excerpt extraction from an empty application cache. Its timings exclude native subagent authoring. Frame acquisition and card generation are measured separately. Local reuse is the median of 50 in-process calls; a separate measurement includes starting the command. Network failures stop the measurement. A successful run is not an availability or latency guarantee.
 
 The test installation uses an isolated Skill directory under the private measurement workspace. The normal `--save codex` command installs the same package under `~/.agents/skills/`.
 
@@ -25,6 +25,16 @@ TMPDIR="$PWD/.video-to-skill/promo" .venv/bin/python -m scripts.measure_fast_lea
   --cache .video-to-skill/promo/fresh-measurement \
   --output docs/promo \
   --chrome "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+```
+
+This first command records evidence-acquisition time and returns a native authoring task. Dispatch the task using the host's subagent tools and submit its result as described in the [operation-learning guide](../fast-learning.md#native-authoring-and-operation-cards). Once the operation is ready, resume the measurement with the same cache:
+
+```bash
+TMPDIR="$PWD/.video-to-skill/promo" .venv/bin/python -m scripts.measure_fast_learning \
+  "Blender bevel tool" \
+  --cache .video-to-skill/promo/fresh-measurement \
+  --output docs/promo --resume \
+  --chrome "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 TMPDIR="$PWD/.video-to-skill/promo" .venv/bin/python -m scripts.render_promo \
   --assets docs/promo --output docs/promo \
@@ -39,6 +49,8 @@ The MP4 includes a silent AAC-LC stereo track at 48 kHz, generated with `anullsr
 The page sources are [film.html](../../scripts/promo/film.html), [film.css](../../scripts/promo/film.css), and [timeline.js](../../scripts/promo/timeline.js). Add `--stills-only` to render static images and review the composition before encoding the film. The separate promotional hero is written to `docs/video2skill-apple-hero.png`; `poster.jpg` and `overview.png` use the film's final scene. The product screenshots are `hud.png`, `operation.png`, and `video-frame.png`.
 
 After changing only card styling, repeat the measurement command with `--snapshot-only` and its existing cache to update screenshots. This preserves the recorded timings and adds a separate screenshot timestamp.
+
+New measurements record evidence acquisition separately from card rendering and local reuse. The host's subagent authoring duration is outside the script's timers and is explicitly identified as excluded in the receipt.
 
 The installation command in the film installs the Skill from the repository's default branch. To use the standalone commands from a checkout, run `uv tool install .`.
 

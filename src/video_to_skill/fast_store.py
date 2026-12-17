@@ -21,7 +21,16 @@ class FastStore:
         self.root = self.workspace.root
 
     def path(self, kind: str, key: str, suffix: str = ".json") -> Path:
-        if kind not in {"search", "lessons", "requests", "media", "packages", "hud"}:
+        if kind not in {
+            "search",
+            "lessons",
+            "requests",
+            "media",
+            "packages",
+            "hud",
+            "tasks",
+            "results",
+        }:
             raise ProcessingError("Unknown fast cache namespace")
         if len(key) != 32 or any(char not in "0123456789abcdef" for char in key):
             raise ProcessingError("Invalid cache identifier")
@@ -48,6 +57,26 @@ class FastStore:
             raise ProcessingError("Cached lesson content does not match its identifier")
         return lesson
 
+    def current_lesson(self, lesson_id: str) -> Lesson:
+        visited: set[str] = set()
+        while True:
+            if lesson_id in visited:
+                raise ProcessingError("Operation result references form a cycle")
+            visited.add(lesson_id)
+            lesson = self.lesson(lesson_id)
+            result = self.read("results", lesson_id)
+            if result is None:
+                return lesson
+            submitted = self.lesson(result["lesson_id"])
+            if (
+                not submitted.ready
+                or submitted.query != lesson.query
+                or submitted.tutorial != lesson.tutorial
+                or submitted.cues != lesson.cues
+            ):
+                raise ProcessingError("Operation result does not match its source evidence")
+            lesson_id = result["lesson_id"]
+
     def remember(self, lesson: Lesson) -> None:
         existing = self.read("lessons", lesson.id)
         if existing is not None and Lesson.model_validate(existing) != lesson:
@@ -66,6 +95,8 @@ class FastStore:
             self.workspace.ensure_directory(directory)
         for path in directory.glob("*.json"):
             lesson = self.lesson(path.stem)
+            if not lesson.ready or self.read("results", lesson.id) is not None:
+                continue
             score = (
                 1.0
                 if normalized == lesson.query.casefold()

@@ -19,11 +19,14 @@ from typer.testing import CliRunner
 from video_to_skill.cli import app
 from video_to_skill.errors import ProcessingError
 from video_to_skill.fast_helper import install_helper_skill
-from video_to_skill.fast_learn import SHORTCUT, FastLearner, excerpt_draft, select_evidence
+from video_to_skill.fast_learn import FastLearner, select_evidence
 from video_to_skill.fast_models import (
+    Claim,
     Cue,
     Draft,
     Lesson,
+    OperationResult,
+    Step,
     Tutorial,
     clean_text,
     normalize_query,
@@ -55,40 +58,16 @@ from video_to_skill.validation import validate_skill
     "value",
     ["cTrL + SHIFT + b", "Control plus B", "shift and a", "Alt-Enter", "command shift s", "F12"],
 )
-def test_written_shortcut_variants_preserve_source(value: str) -> None:
-    match = SHORTCUT.search(f"Press {value} now")
-    assert match and match.group() == value
-
-
-def test_shortcut_does_not_treat_prose_as_a_key() -> None:
-    assert SHORTCUT.search("hold shift to select") is None
-    assert SHORTCUT.search("open the materials tab") is None
-    assert SHORTCUT.search("enter a value") is None
-    match = SHORTCUT.search("press Tab to change mode")
-    assert match and match.group() == "Tab"
-
-
-def test_steps_cover_beginning_middle_and_end() -> None:
-    cues = [
-        Cue(
-            id=f"cue-{i + 1}",
-            start=float(i),
-            end=float(i) + 0.5,
-            text=f"Select the edge number {i}",
-        )
-        for i in range(20)
-    ]
-    cues.extend(
-        [
-            Cue(id="cue-21", start=100, end=103, text="Press Ctrl+B to bevel the edge"),
-            Cue(id="cue-22", start=200, end=203, text="Open the modifiers panel"),
-            Cue(id="cue-23", start=300, end=303, text="Save the finished model"),
-        ]
+def test_written_shortcut_variants_preserve_source(
+    value: str, store: FastStore, tutorial: Tutorial
+) -> None:
+    cue = Cue(id="cue-1", start=0, end=1, text=f"Press {value} now")
+    action = Claim(text=cue.text, cue_id=cue.id, quote=cue.text)
+    draft = Draft(
+        steps=[Step(action=action, shortcut=Claim(text=value, cue_id=cue.id, quote=cue.text))]
     )
-    draft = excerpt_draft(cues)
-    ids = {step.action.cue_id for step in draft.steps}
-    assert {"cue-21", "cue-22", "cue-23"} <= ids
-    assert len(draft.steps) <= 8
+    lesson = FastLearner(store).compile("Blender operation", tutorial, [cue], draft)
+    assert value in markdown(lesson)
 
 
 @pytest.mark.parametrize(
@@ -142,11 +121,39 @@ def store(tmp_path: Path) -> FastStore:
 
 
 @pytest.fixture
-def lesson(store: FastStore, tutorial: Tutorial) -> Lesson:
+def authored_draft(tutorial: Tutorial) -> Draft:
     cues = parse_vtt(CAPTIONS, tutorial.duration)
-    return FastLearner(store).compile(
-        "Blender 4.3 glass", tutorial, cues, excerpt_draft(cues), mode="excerpts"
+    return Draft(
+        steps=[
+            Step(
+                action=Claim(
+                    text="Create a new file from the File menu.", cue_id="cue-1", quote=cues[0].text
+                ),
+                menu=Claim(text="File", cue_id="cue-1", quote=cues[0].text),
+            ),
+            Step(
+                action=Claim(
+                    text="Save the Blender glass scene.", cue_id="cue-2", quote=cues[1].text
+                ),
+                shortcut=Claim(text="Ctrl+S", cue_id="cue-2", quote=cues[1].text),
+                verify=Claim(
+                    text="Check that the scene was saved.", cue_id="cue-3", quote=cues[2].text
+                ),
+                recover=Claim(
+                    text="Undo if the result is wrong.", cue_id="cue-3", quote=cues[2].text
+                ),
+            ),
+        ],
+        limitations=[
+            "Confirm the application version and active scene before applying these steps."
+        ],
     )
+
+
+@pytest.fixture
+def lesson(store: FastStore, tutorial: Tutorial, authored_draft: Draft) -> Lesson:
+    cues = parse_vtt(CAPTIONS, tutorial.duration)
+    return FastLearner(store).compile("Blender 4.3 glass", tutorial, cues, authored_draft)
 
 
 def test_caption_library_preserves_fractional_timestamps_and_rolling_text() -> None:
@@ -280,14 +287,14 @@ def test_fast_commands_report_expected_errors(store: FastStore, arguments: list[
 
 
 @pytest.mark.parametrize("content", ["not json", '{"steps": []}'])
-def test_save_reports_invalid_drafts(
+def test_submit_reports_invalid_results(
     store: FastStore, lesson: Lesson, tmp_path: Path, content: str
 ) -> None:
     draft = tmp_path / "draft.json"
     draft.write_text(content, encoding="utf-8")
     result = CliRunner().invoke(
         app,
-        ["save", lesson.id, "--host", "codex", "--cache", str(store.root), "--draft", str(draft)],
+        ["submit-operation", lesson.id, str(draft), "--cache", str(store.root)],
     )
     assert result.exit_code == 2
     assert "ERROR:" in result.stderr
@@ -387,7 +394,7 @@ def test_broad_question_keeps_early_middle_and_late_evidence(tutorial: Tutorial)
     assert any(cue.start >= 540 for cue in selected)
 
 
-def test_excerpts_expose_shortcuts_checks_and_recovery(lesson: Lesson) -> None:
+def test_authored_steps_expose_shortcuts_checks_and_recovery(lesson: Lesson) -> None:
     step = lesson.draft.steps[1]
     assert step.shortcut and step.shortcut.text == "Ctrl+S"
     assert step.verify and step.recover
@@ -423,7 +430,7 @@ def test_shortcut_cannot_be_invented(store: FastStore, lesson: Lesson) -> None:
 def test_store_refine_recall_and_idempotence(store: FastStore, lesson: Lesson) -> None:
     learner = FastLearner(store)
     for language in ("auto", "en"):
-        key = store.key([lesson.query.casefold(), language, None, "excerpts", None])
+        key = learner.request_key(lesson.query, language, None)
         store.write("requests", key, {"lesson_id": lesson.id})
     assert store.lesson(lesson.id) == lesson
     assert store.lookup("Blender 4.3 glass")[0] == lesson
@@ -446,29 +453,35 @@ def test_corrupted_lesson_fails_at_read(store: FastStore, lesson: Lesson) -> Non
         store.lesson(lesson.id)
 
 
-@pytest.mark.parametrize("mode,model", [("excerpts", None), ("model", "gpt-4.1-mini")])
+@pytest.mark.parametrize("mode", ["pending", "excerpts", "model"])
 @pytest.mark.parametrize("language", ["en", "en-US", "auto"])
 @pytest.mark.parametrize("explicit_url", [False, True])
 def test_refine_preserves_actual_request_keys(
     store: FastStore,
     tutorial: Tutorial,
     mode: str,
-    model: str | None,
     language: str,
     explicit_url: bool,
+    authored_draft: Draft,
 ) -> None:
     tutorial = tutorial.model_copy(update={"language": "en-US"})
     cues = parse_vtt(CAPTIONS, tutorial.duration)
     learner = FastLearner(store)
-    original = learner.compile("Blender 4.3 glass", tutorial, cues, excerpt_draft(cues), mode=mode)
+    original = learner.compile(
+        "Blender 4.3 glass",
+        tutorial,
+        cues,
+        None if mode == "pending" else authored_draft,
+        mode=mode,
+    )
     url = tutorial.url if explicit_url else None
-    key = store.key([original.query.casefold(), language, url, mode, model])
+    key = learner.request_key(original.query, language, url)
     unrelated = store.key(["unrelated request"])
     store.write("requests", key, {"lesson_id": original.id})
     store.write("requests", unrelated, {"lesson_id": "f" * 32})
-    refined = learner.refine(original.id, original.draft)
+    refined = learner.refine(original.id, authored_draft)
     restored, hit = FastLearner(FastStore(store.root)).learn(
-        original.query, language=language, url=url, use_model=mode == "model"
+        original.query, language=language, url=url
     )
     assert hit and restored == refined
     revised = refined.draft.model_copy(update={"limitations": ["Confirm the active selection."]})
@@ -509,7 +522,10 @@ def test_empty_draft_and_non_finite_times_rejected(tutorial: Tutorial) -> None:
 def test_hud_escapes_source_markup(store: FastStore, tutorial: Tutorial) -> None:
     cue = Cue(id="cue-1", start=0, end=1, text="Open <strong>File</strong> & choose New")
     lesson = FastLearner(store).compile(
-        "Open File menu", tutorial, [cue], excerpt_draft([cue]), mode="excerpts"
+        "Open File menu",
+        tutorial,
+        [cue],
+        Draft(steps=[Step(action=Claim(text=cue.text, cue_id=cue.id, quote=cue.text))]),
     )
     content = render_hud(store, lesson, frames=False).read_text()
     assert "&lt;strong&gt;File&lt;/strong&gt;" in content
@@ -525,7 +541,7 @@ def test_search_cache_persists_across_instances(store: FastStore, tutorial: Tuto
 
 
 def test_learn_cache_runs_without_network_or_provider(store: FastStore, lesson: Lesson) -> None:
-    key = store.key([lesson.query.casefold(), "auto", None, "excerpts", None])
+    key = FastLearner(store).request_key(lesson.query, "auto", None)
     store.write("requests", key, {"lesson_id": lesson.id})
     restored, hit = FastLearner(FastStore(store.root)).learn(lesson.query)
     assert hit and restored == lesson
@@ -535,7 +551,7 @@ def test_learn_cache_runs_without_network_or_provider(store: FastStore, lesson: 
 
 
 def test_learning_from_persisted_captions_then_recalling(
-    store: FastStore, tutorial: Tutorial
+    store: FastStore, tutorial: Tutorial, authored_draft: Draft
 ) -> None:
     query = "Blender 4.3 glass"
     store.write(
@@ -551,10 +567,14 @@ def test_learning_from_persisted_captions_then_recalling(
     )
     learner = FastLearner(store)
     first, hit = learner.learn(query)
-    assert not hit and first.draft.steps[1].shortcut
+    assert not hit and first.draft is None and not first.ready
     second, hit = FastLearner(FastStore(store.root)).learn(query)
     assert hit and second == first
-    assert learner.store.lookup(query)[0] == first
+    assert learner.store.lookup(query) == []
+    ready = learner.submit(first.id, OperationResult(lesson_id=first.id, draft=authored_draft))
+    assert learner.store.lookup(query) == [ready]
+    restored, hit = FastLearner(FastStore(store.root)).learn(query)
+    assert hit and restored == ready
 
 
 def test_install_validated_skill_and_preserve_edits(
@@ -660,7 +680,8 @@ def test_hud_keeps_complete_long_evidence_in_readable_body(
 ) -> None:
     text = "Select the edge in the viewport and press Control B to bevel it. " * 4
     cue = Cue(id="cue-1", start=0, end=10, text=text.strip())
-    lesson = FastLearner(store).compile("Blender bevel tool", tutorial, [cue], excerpt_draft([cue]))
+    draft = Draft(steps=[Step(action=Claim(text=cue.text, cue_id=cue.id, quote=cue.text))])
+    lesson = FastLearner(store).compile("Blender bevel tool", tutorial, [cue], draft)
     content = render_hud(store, lesson, frames=False).read_text()
     assert f'<p class="excerpt">{text.strip()}</p>' in content
     assert "<details" not in content and "line-clamp" not in content
@@ -694,6 +715,14 @@ def test_real_ffmpeg_frame_and_portable_export(
         assert image.getpixel((50, 50))[2] > 200
     assert capture_frame(store, lesson, 1, media=media) == frame
     assert capture_frames(store, lesson, [1, 1]) == {1: frame}
+    pending = FastLearner(store).compile(
+        lesson.query, lesson.tutorial, lesson.cues, None, mode="pending"
+    )
+    assert capture_frame(store, pending, cue_id="cue-1", media=media) == frame
+    with pytest.raises(ProcessingError, match="outside the operation evidence"):
+        capture_frame(store, pending, cue_id="cue-999", media=media)
+    with pytest.raises(ProcessingError, match="not both"):
+        capture_frame(store, pending, 1, cue_id="cue-1", media=media)
     evidence = json.loads((frame.parent / "evidence.json").read_text())
     assert evidence["timestamp"] == pytest.approx(0.6)
     assert evidence["source"] == "local"
@@ -724,8 +753,10 @@ def test_real_mcp_stdio_search_recall_learn_save_and_errors(
         search_key,
         {"created_at": time.time(), "tutorials": [lesson.tutorial.model_dump()]},
     )
-    request_key = store.key([lesson.query.casefold(), "auto", None, "excerpts", None])
-    store.write("requests", request_key, {"lesson_id": lesson.id})
+    learner = FastLearner(store)
+    pending = learner.compile(lesson.query, lesson.tutorial, lesson.cues, None, mode="pending")
+    request_key = learner.request_key(lesson.query, "auto", None)
+    store.write("requests", request_key, {"lesson_id": pending.id})
 
     async def exercise() -> None:
         parameters = StdioServerParameters(
@@ -751,15 +782,34 @@ def test_real_mcp_stdio_search_recall_learn_save_and_errors(
             assert {tool.name for tool in tools.tools} == {
                 "search_tutorials",
                 "learn_operation",
+                "submit_operation",
                 "recall_skills",
                 "save_skill",
                 "tutorial_frame",
             }
+            learning_tool = next(tool for tool in tools.tools if tool.name == "learn_operation")
+            assert learning_tool.annotations and not learning_tool.annotations.readOnlyHint
             for name in ("search_tutorials", "learn_operation", "recall_skills"):
                 result = await client.call_tool(name, {"query": lesson.query})
                 assert not result.isError
                 assert result.structuredContent
-            saved = await client.call_tool("save_skill", {"lesson_id": lesson.id, "host": "codex"})
+                if name == "learn_operation":
+                    assert result.structuredContent["status"] == "actions-required"
+                    assert result.structuredContent["actions"][0]["kind"] == "dispatch-agent"
+            blocked = await client.call_tool("save_skill", {"lesson_id": pending.id})
+            assert blocked.isError
+            assert not (tmp_path / "skills").exists()
+            submission = OperationResult(lesson_id=pending.id, draft=lesson.require_draft())
+            wrong = await client.call_tool(
+                "submit_operation", {"lesson_id": lesson.id, "result": submission.model_dump()}
+            )
+            assert wrong.isError
+            completed = await client.call_tool(
+                "submit_operation", {"lesson_id": pending.id, "result": submission.model_dump()}
+            )
+            assert not completed.isError
+            assert completed.structuredContent and completed.structuredContent["status"] == "ready"
+            saved = await client.call_tool("save_skill", {"lesson_id": pending.id, "host": "codex"})
             assert not saved.isError
             assert saved.structuredContent and saved.structuredContent["status"] == "installed"
             invalid = await client.call_tool(
@@ -772,3 +822,226 @@ def test_real_mcp_stdio_search_recall_learn_save_and_errors(
             await client.send_ping()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("mode", ["pending", "excerpts", "model"])
+def test_unfinished_operations_cannot_be_used_or_installed(
+    store: FastStore, tutorial: Tutorial, authored_draft: Draft, tmp_path: Path, mode: str
+) -> None:
+    learner = FastLearner(store)
+    pending = learner.compile(
+        "Blender 4.3 glass",
+        tutorial,
+        parse_vtt(CAPTIONS, tutorial.duration),
+        None if mode == "pending" else authored_draft,
+        mode=mode,
+    )
+    assert not pending.ready
+    assert store.lookup(pending.query) == []
+    with pytest.raises(ProcessingError, match="subagent"):
+        markdown(pending)
+    with pytest.raises(ProcessingError, match="subagent"):
+        render_hud(store, pending, frames=False)
+    with pytest.raises(ProcessingError, match="subagent"):
+        save_skill(store, pending, tmp_path / "skills")
+    with pytest.raises(ProcessingError, match="subagent"):
+        capture_frame(store, pending, 1)
+    assert not (store.root / "hud").exists()
+    assert not (tmp_path / "skills").exists()
+    packet = learner.response(pending, cache_hit=True)
+    assert packet["status"] == "actions-required"
+    assert packet["actions"][0]["role"] == "operation-author"
+
+
+def test_native_task_is_persistent_and_source_bound(
+    store: FastStore, tutorial: Tutorial, authored_draft: Draft
+) -> None:
+    learner = FastLearner(store)
+    pending = learner.compile(
+        "Blender 4.3 glass", tutorial, parse_vtt(CAPTIONS, tutorial.duration), None, mode="pending"
+    )
+    response = learner.response(pending, cache_hit=False)
+    task_path = Path(response["actions"][0]["task_path"])
+    task = json.loads((task_path / "task.json").read_text())
+    packet = json.loads((task_path / "packet.json").read_text())
+    assert task["lesson_id"] == packet["lesson_id"] == pending.id
+    assert packet["captions"] == [cue.model_dump() for cue in pending.cues]
+    assert "lesson" not in response and "captions" not in response
+    assert (task_path / "result-schema.json").is_file()
+    assert task["submit"][0] == "submit-operation"
+    result_path = Path(task["result_path"])
+    assert result_path.parent.is_dir() and not result_path.exists()
+    assert learner.response(pending, cache_hit=False) == response
+    result = OperationResult(lesson_id=pending.id, draft=authored_draft)
+    result_path.write_text(result.model_dump_json(), encoding="utf-8")
+    submitted = CliRunner().invoke(app, [*task["submit"]])
+    assert submitted.exit_code == 0, submitted.output
+    completed = json.loads(submitted.stdout)
+    assert completed["status"] == "ready" and completed["actions"] == []
+    assert completed["lesson"]["mode"] == "host"
+    assert store.current_lesson(pending.id).id == completed["lesson_id"]
+    assert learner.response(pending, cache_hit=True)["status"] == "ready"
+    assert result_path.read_text() == result.model_dump_json()
+
+
+def test_task_artifact_drift_is_rejected(store: FastStore, tutorial: Tutorial) -> None:
+    learner = FastLearner(store)
+    pending = learner.compile(
+        "Blender 4.3 glass", tutorial, parse_vtt(CAPTIONS, tutorial.duration), None, mode="pending"
+    )
+    response = learner.response(pending, cache_hit=False)
+    task_path = Path(response["actions"][0]["task_path"])
+    (task_path / "packet.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ProcessingError, match="artifact differs"):
+        learner.response(pending, cache_hit=True)
+
+
+def test_submission_rejects_wrong_task_and_conflicting_replay(
+    store: FastStore, tutorial: Tutorial, authored_draft: Draft
+) -> None:
+    learner = FastLearner(store)
+    pending = learner.compile(
+        "Blender 4.3 glass", tutorial, parse_vtt(CAPTIONS, tutorial.duration), None, mode="pending"
+    )
+    wrong = OperationResult(lesson_id="f" * 32, draft=authored_draft)
+    with pytest.raises(ProcessingError, match="different operation task"):
+        learner.submit(pending.id, wrong)
+    assert store.current_lesson(pending.id) == pending
+    valid = OperationResult(lesson_id=pending.id, draft=authored_draft)
+    ready = learner.submit(pending.id, valid)
+    assert learner.submit(pending.id, valid) == ready
+    changed = authored_draft.model_copy(
+        update={"limitations": ["Different worker interpretation."]}
+    )
+    with pytest.raises(ProcessingError, match="different submitted result"):
+        learner.submit(pending.id, OperationResult(lesson_id=pending.id, draft=changed))
+    assert store.current_lesson(pending.id) == ready
+
+
+def test_ready_receipt_recovers_interrupted_request_update(
+    store: FastStore, tutorial: Tutorial, authored_draft: Draft
+) -> None:
+    learner = FastLearner(store)
+    pending = learner.compile(
+        "Blender 4.3 glass", tutorial, parse_vtt(CAPTIONS, tutorial.duration), None, mode="pending"
+    )
+    ready = learner.submit(pending.id, OperationResult(lesson_id=pending.id, draft=authored_draft))
+    key = learner.request_key(pending.query, "auto", None)
+    store.write("requests", key, {"lesson_id": pending.id})
+    restored, hit = FastLearner(FastStore(store.root)).learn(pending.query)
+    assert hit and restored == ready
+    assert store.read("requests", key) == {"lesson_id": ready.id}
+
+
+def test_submission_rejects_receipt_for_another_source(store: FastStore, lesson: Lesson) -> None:
+    learner = FastLearner(store)
+    pending = learner.compile(
+        "Another Blender operation", lesson.tutorial, lesson.cues, None, mode="pending"
+    )
+    store.write("results", pending.id, {"lesson_id": lesson.id})
+    with pytest.raises(ProcessingError, match="does not match its source evidence"):
+        learner.submit(
+            pending.id, OperationResult(lesson_id=pending.id, draft=lesson.require_draft())
+        )
+
+
+def test_revision_reuses_latest_result_and_rejects_cycles(store: FastStore, lesson: Lesson) -> None:
+    learner = FastLearner(store)
+    pending = learner.compile(lesson.query, lesson.tutorial, lesson.cues, None, mode="pending")
+    original = OperationResult(lesson_id=pending.id, draft=lesson.require_draft())
+    ready = learner.submit(pending.id, original)
+    changed = ready.require_draft().model_copy(update={"limitations": ["Check the active scene."]})
+    revised = learner.submit(ready.id, OperationResult(lesson_id=ready.id, draft=changed))
+    assert store.current_lesson(pending.id) == revised
+    assert store.lookup(lesson.query) == [revised]
+    assert learner.submit(pending.id, original) == revised
+    with pytest.raises(ProcessingError, match="reference cycle"):
+        learner.submit(
+            revised.id, OperationResult(lesson_id=revised.id, draft=ready.require_draft())
+        )
+    assert store.current_lesson(pending.id) == revised
+
+
+def test_current_lesson_rejects_cyclic_receipts(store: FastStore, lesson: Lesson) -> None:
+    store.write("results", lesson.id, {"lesson_id": lesson.id})
+    with pytest.raises(ProcessingError, match="form a cycle"):
+        store.current_lesson(lesson.id)
+
+
+def test_learning_defers_hud_and_installation_until_worker_submission(
+    store: FastStore, tutorial: Tutorial, authored_draft: Draft
+) -> None:
+    learner = FastLearner(store)
+    pending = learner.compile(
+        "Blender 4.3 glass", tutorial, parse_vtt(CAPTIONS, tutorial.duration), None, mode="pending"
+    )
+    store.write(
+        "requests", learner.request_key(pending.query, "auto", None), {"lesson_id": pending.id}
+    )
+    result = CliRunner().invoke(
+        app,
+        [
+            "learn",
+            pending.query,
+            "--cache",
+            str(store.root),
+            "--hud",
+            "--headless",
+            "--no-frames",
+            "--save",
+            "codex",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    response = json.loads(result.stdout)
+    assert response["status"] == "actions-required"
+    assert response["resume"]["hud"] and response["resume"]["save"] == "codex"
+    assert response["resume"]["refresh"] is False
+    assert "installation" not in response and "hud" not in response
+    assert not (store.root / "packages").exists()
+    assert not (store.root / "hud").exists()
+    learner.submit(pending.id, OperationResult(lesson_id=pending.id, draft=authored_draft))
+    resumed = CliRunner().invoke(
+        app,
+        [
+            "learn",
+            pending.query,
+            "--cache",
+            str(store.root),
+            "--hud",
+            "--headless",
+            "--no-frames",
+            "--json",
+        ],
+    )
+    assert resumed.exit_code == 0, resumed.output
+    assert json.loads(resumed.stdout)["status"] == "ready"
+    assert Path(json.loads(resumed.stdout)["hud"]["path"]).is_file()
+
+
+def test_operation_authoring_does_not_require_recognized_action_words(
+    store: FastStore, tutorial: Tutorial
+) -> None:
+    query = "Blender material color"
+    cues = [Cue(id="cue-1", start=0, end=1, text="The material color is blue.")]
+    store.write(
+        "search",
+        store.key([query.casefold(), "auto", 3]),
+        {"created_at": time.time(), "tutorials": [tutorial.model_dump()]},
+    )
+    store.write(
+        "media",
+        store.key(["captions", tutorial.video_id, tutorial.language]),
+        [cue.model_dump() for cue in cues],
+    )
+    pending, hit = FastLearner(store).learn(query)
+    assert not hit and pending.draft is None and pending.cues == cues
+
+
+def test_standalone_provider_options_are_unavailable(store: FastStore) -> None:
+    for option in ("--synthesize", "--model"):
+        result = CliRunner().invoke(
+            app, ["learn", "Blender bevel", option, "--cache", str(store.root)]
+        )
+        assert result.exit_code == 2
+        assert "No such option" in result.output

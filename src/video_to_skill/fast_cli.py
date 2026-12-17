@@ -11,9 +11,9 @@ import typer
 from platformdirs import user_cache_path
 
 from video_to_skill.errors import VideoToSkillError
-from video_to_skill.fast_learn import FastLearner, evidence_packet
-from video_to_skill.fast_models import Draft
-from video_to_skill.fast_output import markdown, render_hud, save_skill, show_hud
+from video_to_skill.fast_learn import FastLearner
+from video_to_skill.fast_models import OperationResult
+from video_to_skill.fast_output import capture_frame, markdown, render_hud, save_skill, show_hud
 from video_to_skill.fast_store import FastStore
 from video_to_skill.installation import SkillHost, host_skill_root
 from video_to_skill.tutorial_search import TutorialSearch
@@ -79,8 +79,6 @@ def register_fast_commands(app: typer.Typer) -> None:
         language: str = "auto",
         url: str | None = None,
         refresh: bool = False,
-        synthesize: bool = False,
-        model: str = "gpt-4.1-mini",
         hud: bool = False,
         headless: bool = False,
         frames: Annotated[bool, typer.Option("--frames/--no-frames")] = True,
@@ -90,12 +88,25 @@ def register_fast_commands(app: typer.Typer) -> None:
         ] = None,
         json_output: Annotated[bool, typer.Option("--json")] = False,
     ) -> None:
-        """Read a focused operation card, optionally show it on screen and save it."""
+        """Prepare a native subagent task or reuse a validated operation."""
         store = FastStore(cache)
-        lesson, hit = FastLearner(store).learn(
-            query, language=language, url=url, refresh=refresh, use_model=synthesize, model=model
-        )
-        output = evidence_packet(lesson, cache_hit=hit)
+        learner = FastLearner(store)
+        lesson, hit = learner.learn(query, language=language, url=url, refresh=refresh)
+        output = learner.response(lesson, cache_hit=hit)
+        if not lesson.ready:
+            output["resume"] = {
+                "query": query,
+                "language": language,
+                "url": url,
+                "cache": str(store.root),
+                "hud": hud,
+                "headless": headless,
+                "frames": frames,
+                "save": save.value if save else None,
+                "refresh": False,
+            }
+            typer.echo(json.dumps(output, ensure_ascii=False, indent=2))
+            return
         if hud:
             path = render_hud(store, lesson, frames=frames)
             output["hud"] = {"path": str(path), "opened": show_hud(path, headless=headless)}
@@ -130,20 +141,37 @@ def register_fast_commands(app: typer.Typer) -> None:
         host: Annotated[SkillHost, typer.Option("--host")],
         cache: CacheOption = DEFAULT_CACHE,
         name: str | None = None,
-        draft: Path | None = None,
         project: bool = False,
     ) -> None:
         """Validate evidence and install a learned operation without replacing existing Skills."""
         store = FastStore(cache)
-        lesson = store.lesson(lesson_id)
-        if draft:
-            if draft.stat().st_size > 128 * 1024:
-                raise typer.BadParameter("Draft exceeds 128 KiB")
-            lesson = FastLearner(store).refine(
-                lesson_id, Draft.model_validate_json(draft.read_bytes())
-            )
+        lesson = store.current_lesson(lesson_id)
         path, status = save_skill(store, lesson, host_skill_root(host, project=project), name)
         typer.echo(json.dumps({"lesson_id": lesson.id, "path": str(path), "status": status}))
+
+    @app.command("submit-operation")
+    @command_errors
+    def submit_operation(lesson_id: str, result: Path, cache: CacheOption = DEFAULT_CACHE) -> None:
+        """Validate a native subagent result and mark the operation ready."""
+        if result.stat().st_size > 128 * 1024:
+            raise typer.BadParameter("Operation result exceeds 128 KiB")
+        learner = FastLearner(FastStore(cache))
+        lesson = learner.submit(lesson_id, OperationResult.model_validate_json(result.read_bytes()))
+        typer.echo(
+            json.dumps(learner.response(lesson, cache_hit=False), ensure_ascii=False, indent=2)
+        )
+
+    @app.command("tutorial-frame")
+    @command_errors
+    def tutorial_frame(
+        lesson_id: str,
+        cue_id: Annotated[str, typer.Option("--cue-id")],
+        cache: CacheOption = DEFAULT_CACHE,
+    ) -> None:
+        """Acquire a caption's video frame while the subagent authors the operation."""
+        store = FastStore(cache)
+        path = capture_frame(store, store.lesson(lesson_id), cue_id=cue_id)
+        typer.echo(json.dumps({"path": str(path), "cue_id": cue_id}))
 
     @app.command("hud")
     @command_errors
@@ -155,7 +183,7 @@ def register_fast_commands(app: typer.Typer) -> None:
     ) -> None:
         """Show a cached operation card with large text, highlighted keys and video frames."""
         store = FastStore(cache)
-        path = render_hud(store, store.lesson(lesson_id), frames=frames)
+        path = render_hud(store, store.current_lesson(lesson_id), frames=frames)
         typer.echo(json.dumps({"path": str(path), "opened": show_hud(path, headless=headless)}))
 
     @app.command("install-helper")
