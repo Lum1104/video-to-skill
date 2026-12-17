@@ -1,6 +1,6 @@
 # Learn an operation and keep it
 
-The fast commands accept a problem such as `Blender 4.3 glass dispersion`. They search YouTube, inspect actual captions, select relevant time windows, and return a reusable operation card. The existing course workflow remains available through `run`.
+The fast commands accept a problem such as `Blender 4.3 glass dispersion`. They search YouTube, inspect actual captions, select relevant time windows, and return a reusable operation card. Use the [video and course workflow](../README.md#build-a-skill-from-videos-or-courses) to build Skills from complete source material.
 
 ## Installation
 
@@ -56,9 +56,9 @@ Search retrieves up to eight YouTube results and filters weak title matches befo
 
 These signals help find usable tutorials; they do not certify creator expertise or technical correctness. The card preserves attribution so the host can inspect the supporting segment.
 
-## Skydive and the screen card
+## Screen cards
 
-Use this prompt:
+Agents that work through the screen, including Skydive, can read the local operation card. Use this prompt:
 
 > When you encounter an unfamiliar software operation, run `video-to-skill learn "app name, version, operating system, and task" --hud` in the terminal. Read the card, check that the steps apply to your setup, and continue the task.
 
@@ -66,9 +66,46 @@ The card is a local HTML page with large text, high contrast, highlighted shortc
 
 Frames are acquired from short ranges around operation timestamps, decoded with FFmpeg, and stored as PNGs. A card's frames share one video inspection. Images retain their native resolution up to 1920 × 1080; smaller sources are not enlarged. Each image records its actual capture time. Actual transfer time depends on YouTube formats and seeking. `--no-frames` produces a text card. `--headless`, CI, and SSH sessions generate the card without opening a window. An interactive macOS session opens the default browser; Linux requires a graphical display.
 
-## MCP hosts and Freefall
+## MCP setup
 
-See the [README setup commands](../README.md#codex-claude-code-cursor-and-freefall). The service uses the official Python MCP SDK's stdio transport. Standard output contains protocol messages only. The host starts and stops the process.
+Install the command as described in [Installation](#installation), then configure your host below. The service uses the official Python MCP SDK's stdio transport. Standard output contains protocol messages only. The host starts and stops the process.
+
+### Claude Code
+
+```bash
+claude mcp add video-to-skill -- video-to-skill mcp
+video-to-skill install-helper --host claude
+```
+
+### Codex
+
+Add to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.video_to_skill]
+command = "video-to-skill"
+args = ["mcp"]
+```
+
+```bash
+video-to-skill install-helper --host codex
+```
+
+### Cursor
+
+Add to `.cursor/mcp.json`:
+
+```json
+{"mcpServers":{"video-to-skill":{"command":"video-to-skill","args":["mcp"]}}}
+```
+
+```bash
+video-to-skill install-helper --host cursor
+```
+
+The `install-helper` commands are optional. They install the `learn-software-operation` Skill and its sibling generator runtime, giving the host instructions for recalling or learning an operation during a task. Start a new host session to discover the Skill. If the host cannot locate the server executable, replace `video-to-skill` in its MCP configuration with the absolute path reported by `command -v video-to-skill`.
+
+### Available tools
 
 | Tool | Purpose |
 | --- | --- |
@@ -77,6 +114,8 @@ See the [README setup commands](../README.md#codex-claude-code-cursor-and-freefa
 | `recall_skills` | Search locally learned operations |
 | `tutorial_frame` | Return an actual image at a selected operation timestamp |
 | `save_skill` | Validate and install the remembered operation |
+
+### Desktop control with Freefall
 
 For Freefall, register its desktop MCP server and this learning server in the same host. For example, Claude Code can register both:
 
@@ -87,8 +126,6 @@ video-to-skill install-helper --host claude
 ```
 
 The host learns with `learn_operation`, uses Freefall's screen and action tools, verifies the result, and retains the supported procedure. Freefall's own documentation describes this shared-host arrangement through its [MCP server](https://github.com/walidboulanouar/freefall#use-it-from-other-agents-mcp).
-
-`install-helper` installs the `learn-software-operation` Skill and its sibling generator runtime. Its description tells the host when to recall or learn an operation. Skill discovery depends on the host and usually requires a new session. A Skill supplies instructions; it cannot guarantee the host will select it on every blocked task.
 
 ## Cache, storage, and safety
 

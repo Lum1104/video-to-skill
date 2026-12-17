@@ -2,9 +2,9 @@
 
 [Watch the 30-second video](video-to-skill.mp4) · [GIF preview](preview.gif) · [Full operation card](hud.png) · [Measurement record](measurement.json)
 
-[README hero](../video2skill-apple-hero.png) · [Overview poster](overview.png) · [JPEG poster](poster.jpg) · [Single operation card](operation.png)
+[Promotional hero](../video2skill-apple-hero.png) · [Overview poster](overview.png) · [JPEG poster](poster.jpg) · [Single operation card](operation.png)
 
-All graphics are rendered from HTML/CSS in Chrome. All copy is in English, using the Mac's native San Francisco fonts and SF Mono for commands. The card, README hero, overview poster, and film share a light canvas, white rounded cards, physical keycaps, and restrained blue and green accents. The right side uses a real YouTube search, downloaded captions, sparse video frames, and a screenshot of the generated card. The measurement record identifies the selected tutorial and its creator. Full video and caption files remain in the ignored private workspace.
+All graphics are rendered from HTML/CSS in Chrome. All copy is in English, using the Mac's native San Francisco fonts and SF Mono for commands. The card, promotional hero, overview poster, and film share a light canvas, white rounded cards, physical keycaps, and restrained blue and green accents. The right side uses a real YouTube search, downloaded captions, sparse video frames, and a screenshot of the generated card. The measurement record identifies the selected tutorial and its creator. Full video and caption files remain in the ignored private workspace.
 
 The left side illustrates watching a tutorial in a browser. Its advertisement, 6-minute-15-second viewing time, and five-hour weekly allowance are scenario assumptions. They are not measured Skydive behavior or a claim about its current subscription terms. The allowance bar uses the stated arithmetic. The film is silent and labels this distinction on screen.
 
@@ -36,11 +36,11 @@ Use a new `--cache` directory for each first-use measurement. Run the scripts as
 
 The MP4 includes a silent AAC-LC stereo track at 48 kHz, generated with `anullsrc`. Audio and video each last exactly 30 seconds. Encoding uses `yuv420p` and `-movflags +faststart`; the renderer verifies that MP4 metadata precedes the media data. These settings prepare the file for social uploads. A LinkedIn upload is not part of the local verification.
 
-The page sources are [film.html](../../scripts/promo/film.html), [film.css](../../scripts/promo/film.css), and [timeline.js](../../scripts/promo/timeline.js). Add `--stills-only` to render static images and review the composition before encoding the film. The separate README hero is written to `docs/video2skill-apple-hero.png`; `poster.jpg` and `overview.png` use the film's final scene. The product screenshots are `hud.png`, `operation.png`, and `video-frame.png`.
+The page sources are [film.html](../../scripts/promo/film.html), [film.css](../../scripts/promo/film.css), and [timeline.js](../../scripts/promo/timeline.js). Add `--stills-only` to render static images and review the composition before encoding the film. The separate promotional hero is written to `docs/video2skill-apple-hero.png`; `poster.jpg` and `overview.png` use the film's final scene. The product screenshots are `hud.png`, `operation.png`, and `video-frame.png`.
 
 After changing only card styling, repeat the measurement command with `--snapshot-only` and its existing cache to update screenshots. This preserves the recorded timings and adds a separate screenshot timestamp.
 
-The installation command in the film targets the repository's default branch. While this work is on a feature branch, install its checkout with `uv tool install .`.
+The installation command in the film installs the Skill from the repository's default branch. To use the standalone commands from a checkout, run `uv tool install .`.
 
 ## Verification on this Mac
 

@@ -2,7 +2,9 @@
 
 [English](README.md) | **中文**
 
-把视频、合集或课程变成一份有据可查的 Agent Skill，让你的编程助手能直接拿它来给你讲课、出题、答疑，或者照着课程方法改造你的实际项目。
+把视频、合集和课程里的知识与方法，转成 AI 助手可以反复使用的 Agent Skills，用于学习、练习和实际项目。
+
+你可以从完整课程构建 Skill，也可以描述一个具体的软件操作，让助手查找教程、提取带时间戳的步骤，并保存下来供后续使用。
 
 <p align="center">
   <img src="docs/video2skill-hero.png" alt="Video to Skill — 把视频课程变成有据可查、可复用的 AI 技能" width="800" />
@@ -10,7 +12,7 @@
 
 ## 你会得到什么
 
-`video-to-skill` 不会简单吐出一堆原始字幕，而是把视频整理成一套结构清晰、按需加载、可直接复用的 Skill 目录：
+对于视频或课程，`video-to-skill` 会把内容整理成一套结构清晰、按需加载、可直接复用的 Skill 目录：
 
 - `SKILL.md` — 精炼的教学与交互指南，按你指定的语言生成
 - `chapters/`、`exercises/`、`solutions/`、`playbooks/`、`reference/` — 按内容实际需要生成的分册文件，用到再读，不占多余上下文
@@ -39,7 +41,7 @@ npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent cl
 
 ## 快速上手
 
-### 1. 把视频做成 Skill
+### 从视频或课程构建 Skill
 
 直接丢给它 YouTube 视频/播放列表、B 站视频/合集、其他 `yt-dlp` 支持的链接，或者本地视频/音频文件都行：
 
@@ -56,7 +58,7 @@ npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent cl
 
 跑起来之后，它会自动清点能拉到的视频、提取语音和关键画面，依次走完 **分析 → 拆分 → 编写 → 评审**（`Analyze → Decompose → Author → Review`）流程，校验通过后直接装好。遇到长视频或多主题课程，它会自动拆成几个更聚焦的 Skill 并行构建，只需确认一次让你选全部构建还是挑其中几个，并附带一份 `pack-manifest.json` 总览清单。中途断了也没关系，重跑会接着上次保存的工作区继续。
 
-### 2. 直接用生成的 Skill
+#### 使用生成的 Skill
 
 装好之后（比如生成了 `react-performance-course`），像普通 Skill 一样调用就行（Claude Code 用 `/react-performance-course`，Codex 用 `$react-performance-course`）：
 
@@ -69,7 +71,29 @@ npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent cl
 
 开箱即用，不需要再额外配什么“导师 Skill”。
 
+### 学习具体的软件操作
+
+描述需要使用的软件和具体操作，必要时注明软件版本与操作系统。学习命令会搜索具有公开字幕的 YouTube 教程，提取相关操作的字幕片段并保留时间戳。助手可以结合这些原始证据，整理适用于当前任务的操作步骤。
+
+如果需要直接使用命令，在仓库目录运行 `uv tool install .` 安装，然后执行：
+
+```bash
+video-to-skill learn "Blender bevel tool"
+video-to-skill learn "Blender bevel tool" --hud --save codex
+video-to-skill recall "Blender bevel"
+```
+
+`--hud` 会打开本地操作卡片，展示时间戳链接、字幕中有依据的快捷键，以及最多三张视频画面。`--save codex` 将操作安装为可复用的 Skill；Claude Code 和 Cursor 分别使用 `--save claude` 和 `--save cursor`。`recall` 可以从本地查找学过的操作，相同的学习请求会复用已保存的结果；需要更新证据时使用 `--refresh`。
+
+默认卡片保留原始字幕片段，助手可以结合来源证据进一步整理；可选的 `--synthesize` 会使用你配置的 `OPENAI_API_KEY` 调用 OpenAI 整理步骤。运行环境要求、整理结果的保存方式和卡片选项见[操作学习指南](docs/fast-learning.md)。
+
+### 通过 MCP 接入助手
+
+Codex、Claude Code 和 Cursor 可以通过 MCP 服务，在执行任务时搜索教程、读取操作证据与视频画面、查找已学操作，并保存 Skill。将宿主的服务命令配置为 `video-to-skill mcp`，具体配置和可选的学习辅助 Skill 见 [MCP 接入说明](docs/fast-learning.md#mcp-setup)。
+
 ## 工作原理
+
+视频与课程的处理流程包含五个阶段：
 
 1. **采集（Acquire）**：解析播放列表或本地文件，拉取元数据、字幕、音频，以及控好分辨率的分析视频（默认 720p）。个别视频拉取失败也没关系，会记进 `sources.md`，不影响其他正常内容。
 2. **分析（Analyze）**：把字幕、章节、画面切换和 OCR 文字按时间轴对齐；先用宿主自带的视觉能力快速过一遍缩略图拼图（contact sheet），只有在需要看清细节的地方才会按需细抽密集帧。
@@ -85,6 +109,8 @@ npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent cl
 
 ## 相关文档
 
+- [操作学习与 MCP 接入](docs/fast-learning.md)
+- [操作卡片、演示视频与测量记录](docs/promo/README.md)
 - [Generated Skill V2 设计说明](docs/generated-skill-v2.md)
 - [架构说明](docs/architecture.md)
 - [开发指南](docs/development.md)
