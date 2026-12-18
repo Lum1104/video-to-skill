@@ -1,5 +1,3 @@
-"""Evaluation harness for labeled visual-state and boundary benchmarks."""
-
 from __future__ import annotations
 
 import json
@@ -50,15 +48,23 @@ class EvaluationReport(BaseModel):
 
 
 def _match(expected: list[float], predicted: list[float], tolerance: float) -> int:
-    available = set(range(len(predicted)))
+    targets = sorted(expected)
+    predictions = sorted(predicted)
+    target_index = 0
+    prediction_index = 0
     hits = 0
-    for target in sorted(expected):
-        candidates = [index for index in available if abs(predicted[index] - target) <= tolerance]
-        if not candidates:
-            continue
-        selected = min(candidates, key=lambda index: abs(predicted[index] - target))
-        available.remove(selected)
-        hits += 1
+    # 按时间顺序匹配最早可用预测, 为后续标注保留可匹配事件。
+    while target_index < len(targets) and prediction_index < len(predictions):
+        target = targets[target_index]
+        prediction = predictions[prediction_index]
+        if abs(prediction - target) <= tolerance:
+            hits += 1
+            target_index += 1
+            prediction_index += 1
+        elif prediction < target:
+            prediction_index += 1
+        else:
+            target_index += 1
     return hits
 
 
