@@ -700,6 +700,51 @@ def test_keycaps_preserve_plus_and_minus_keys() -> None:
     assert "<kbd>-</kbd>" in keycaps("Ctrl+-")
 
 
+@pytest.mark.parametrize(
+    "source,chord_count,combination_count",
+    [
+        ("G then X", 2, 0),
+        ("G THEN X", 2, 0),
+        ("G, then X", 2, 0),
+        ("Ctrl+K then Ctrl+C", 2, 2),
+        ("Ctrl++ then Ctrl+-", 2, 2),
+        ("G then X then Enter", 3, 0),
+    ],
+)
+def test_keycaps_preserve_sequential_shortcuts(
+    source: str, chord_count: int, combination_count: int
+) -> None:
+    rendered = keycaps(source)
+    assert f'aria-label="{source}"' in rendered
+    assert rendered.count('<span class="key-chord">') == chord_count
+    assert rendered.count('<span class="key-sequence" aria-hidden="true">then</span>') == (
+        chord_count - 1
+    )
+    assert rendered.count('<span class="key-plus" aria-hidden="true">+</span>') == combination_count
+    assert "<kbd>then</kbd>" not in rendered and "<kbd>G,</kbd>" not in rendered
+    if source == "Ctrl++ then Ctrl+-":
+        assert "<kbd>+</kbd>" in rendered and "<kbd>-</kbd>" in rendered
+
+
+def test_hud_preserves_shortcut_order_in_navigation_and_steps(
+    store: FastStore, tutorial: Tutorial
+) -> None:
+    cue = Cue(id="cue-1", start=0, end=3, text="Press G then X to move along the X axis.")
+    draft = Draft(
+        steps=[
+            Step(
+                action=Claim(text=cue.text, cue_id=cue.id, quote=cue.text),
+                shortcut=Claim(text="G then X", cue_id=cue.id, quote=cue.text),
+            )
+        ]
+    )
+    lesson = FastLearner(store).compile("Blender move along X", tutorial, [cue], draft)
+    content = render_hud(store, lesson, frames=False).read_text(encoding="utf-8")
+    assert content.count('<span class="key-sequence" aria-hidden="true">then</span>') == 2
+    assert content.count("<kbd>G</kbd>") == content.count("<kbd>X</kbd>") == 2
+    assert '<span class="key-plus"' not in content
+
+
 def test_short_heading_does_not_remove_a_negation() -> None:
     text = "Do not press Control B before checking the selected geometry. " * 3
     assert action_heading(text, "Control B") == "Read before acting"

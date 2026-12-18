@@ -318,9 +318,9 @@ def save_skill(
         return install_generated_skill(package, root)
 
 
-def keycaps(value: str) -> str:
+def _chord_keycaps(value: str) -> str:
     # 只拆分原文中的组合键, 不替换操作系统的按键含义。
-    separated = re.sub(r"\b(plus|and|then)\b", " ", value, flags=re.IGNORECASE)
+    separated = re.sub(r"\b(plus|and)\b", " ", value, flags=re.IGNORECASE)
     tokens = re.findall(r"(?:left|right|up|down)\s+arrow|[^\s+\-]+", separated, re.IGNORECASE)
     if value.rstrip().endswith(("+", "-")):
         tokens.append(value.rstrip()[-1])
@@ -338,8 +338,19 @@ def keycaps(value: str) -> str:
         for token in tokens
     ]
     return (
-        f'<span class="keycaps" aria-label="{html.escape(value)}">'
+        '<span class="key-chord">'
         + '<span class="key-plus" aria-hidden="true">+</span>'.join(keys)
+        + "</span>"
+    )
+
+
+def keycaps(value: str) -> str:
+    # 按原文分隔顺序操作, 每组独立保留组合键。
+    chords = re.split(r"\s*,?\s*\bthen\b\s*", value, flags=re.IGNORECASE)
+    separator = '<span class="key-sequence" aria-hidden="true">then</span>'
+    return (
+        f'<span class="keycaps" aria-label="{html.escape(value)}">'
+        + separator.join(_chord_keycaps(chord) for chord in chords)
         + "</span>"
     )
 
