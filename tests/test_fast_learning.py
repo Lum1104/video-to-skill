@@ -1,4 +1,5 @@
 import asyncio
+import html
 import json
 import os
 import shutil
@@ -649,6 +650,35 @@ def test_hud_is_local_escaped_and_headless_safe(store: FastStore, lesson: Lesson
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["opened"] is False
+
+
+@pytest.mark.parametrize(
+    "limitations",
+    [
+        [],
+        ["The evidence does not establish how to confirm or cancel this operation."],
+        [
+            "Use the <Viewport> panel & confirm the active object.",
+            "The tutorial demonstrates Blender 4.3.\nCheck the application version before acting.",
+        ],
+    ],
+)
+def test_hud_displays_all_authored_limitations(
+    store: FastStore, lesson: Lesson, limitations: list[str]
+) -> None:
+    draft = lesson.require_draft().model_copy(update={"limitations": limitations})
+    revised = FastLearner(store).compile(lesson.query, lesson.tutorial, lesson.cues, draft)
+    content = render_hud(store, revised, frames=False).read_text(encoding="utf-8")
+    heading = '<h2 id="evidence-limits-title">Evidence limits</h2>'
+    if not limitations:
+        assert heading not in content
+        assert '<section class="evidence-limits"' not in content
+        return
+    assert content.index(heading) < content.index("<main>")
+    assert "<details" not in content and "line-clamp" not in content
+    for limitation in limitations:
+        assert f"<li>{html.escape(limitation)}</li>" in content
+    assert "<Viewport>" not in content
 
 
 @pytest.mark.parametrize("source", ["control B", "ctrl shift B", "Command plus S", "Alt-Enter"])

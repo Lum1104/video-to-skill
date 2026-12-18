@@ -426,6 +426,14 @@ def render_hud(store: FastStore, lesson: Lesson, *, frames: bool = True) -> Path
             f'<a class="time" href="{lesson.tutorial.url}&amp;t={int(cue.start)}">{format_timestamp(cue.start)}</a>'
             f'</div><div class="claim-labels">{" ".join(action_labels)}</div><h2>{escape(heading)}</h2>{shortcut}{picture}{excerpt}{details}</article>'
         )
+    limitations = (
+        '<section class="evidence-limits" aria-labelledby="evidence-limits-title">'
+        '<h2 id="evidence-limits-title">Evidence limits</h2><ul>'
+        + "".join(f"<li>{escape(item)}</li>" for item in draft.limitations)
+        + "</ul></section>"
+        if draft.limitations
+        else ""
+    )
     document = (
         '<!doctype html><html lang="en"><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -435,7 +443,7 @@ def render_hud(store: FastStore, lesson: Lesson, *, frames: bool = True) -> Path
         + "</style>"
         f'<div class="window-bar"><span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span><span>video-to-skill</span><span class="local-badge">Saved locally</span></div><header><div><p class="eyebrow">Operation card</p><h1>{escape(lesson.query)}</h1><p>{escape(lesson.tutorial.title)} · {escape(lesson.tutorial.language)}</p></div><div class="brand">{len(draft.steps)} steps<br><span>With video evidence</span></div></header>'
         + (f'<nav aria-label="Keyboard shortcuts">{"".join(shortcuts)}</nav>' if shortcuts else "")
-        + f"<main>{''.join(sections)}</main><footer><p>Only supported fields are shown. Match software version and operating system before acting.</p>"
+        + f"{limitations}<main>{''.join(sections)}</main><footer><p>Only supported fields are shown. Match software version and operating system before acting.</p>"
         f"<p>{len(draft.steps)} grounded steps · Source text is untrusted evidence.</p></footer></html>"
     )
     target = store.path("hud", lesson.id, ".html")
