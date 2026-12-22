@@ -46,7 +46,12 @@ from video_to_skill.work import WorkRole
 from video_to_skill.workspace import Workspace
 
 
-def _compiled_workspace(tmp_path: Path, *, review_passes: bool = True) -> Workspace:
+def _compiled_workspace(
+    tmp_path: Path,
+    *,
+    review_passes: bool = True,
+    omit_reviewer_created_at: bool = False,
+) -> Workspace:
     blueprint = _blueprint()
     workspace = Workspace.create(
         root=tmp_path / "workspace",
@@ -179,15 +184,16 @@ def _compiled_workspace(tmp_path: Path, *, review_passes: bool = True) -> Worksp
     )
     review_lease = workspace.lease_work_item(review.id, owner="codex")
     review_result = review_lease.output_directory / "result.json"
-    atomic_write_json(
-        review_result,
-        _review_result(
-            workspace,
-            review,
-            review_lease.token,
-            verdict="pass" if review_passes else "fail",
-        ),
-    )
+    review_payload = _review_result(
+        workspace,
+        review,
+        review_lease.token,
+        verdict="pass" if review_passes else "fail",
+    ).model_dump(mode="json")
+    if omit_reviewer_created_at:
+        # Agent workers often omit this optional field; the model then defaults it to now().
+        del review_payload["producer"]["created_at"]
+    atomic_write_json(review_result, review_payload)
     submit_review_result(workspace, review.id, review_result)
     return workspace
 
@@ -413,6 +419,14 @@ def test_workspace_build_renders_validates_and_installs(tmp_path: Path) -> None:
     assert result.installed_path.is_dir()
     assert result.validation_report_path.is_file()
     assert json.loads(result.validation_report_path.read_text(encoding="utf-8"))["valid"]
+
+
+def test_compiler_accepts_review_without_producer_created_at(tmp_path: Path) -> None:
+    workspace = _compiled_workspace(tmp_path, omit_reviewer_created_at=True)
+
+    blueprint, _receipt, _build_directory = compile_workspace_blueprint(workspace)
+
+    assert blueprint.artifact_language
 
 
 def test_compiler_refuses_failed_review(tmp_path: Path) -> None:

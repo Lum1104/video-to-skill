@@ -232,6 +232,28 @@ def _fresh_canonical_target_snapshot(
                 fresh_path.unlink(missing_ok=True)
 
 
+def _same_producer(
+    stored: dict[str, Any],
+    reparsed: dict[str, Any],
+    raw_result_path: Path,
+) -> bool:
+    """Compare a stored producer with the re-parsed accepted result.
+
+    ObservationProducer.created_at defaults to datetime.now(), so when the worker's raw
+    JSON omits it, every re-parse yields a new timestamp and an exact comparison can never
+    pass. Ignore created_at only when the raw result did not supply it; every field the
+    worker did write must still match.
+    """
+    try:
+        raw_producer = json.loads(raw_result_path.read_text(encoding="utf-8")).get("producer")
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+        raw_producer = None
+    if isinstance(raw_producer, dict) and "created_at" not in raw_producer:
+        stored = {k: v for k, v in stored.items() if k != "created_at"}
+        reparsed = {k: v for k, v in reparsed.items() if k != "created_at"}
+    return stored == reparsed
+
+
 def _quality_gate(
     workspace: Workspace,
     projection: WorkspaceBlueprintProjection,
@@ -267,7 +289,11 @@ def _quality_gate(
     except (OSError, UnicodeDecodeError, PydanticValidationError) as exc:
         raise ProcessingError(f"Accepted raw ReviewResult is invalid: {exc}") from exc
     stored_reviewer = workspace.work_result_producer(review_task.id)
-    if stored_reviewer != accepted_result.producer.model_dump(mode="json"):
+    if stored_reviewer is None or not _same_producer(
+        stored_reviewer,
+        accepted_result.producer.model_dump(mode="json"),
+        accepted_result_path,
+    ):
         raise ProcessingError("Accepted ReviewResult producer differs from stored provenance")
     if (
         review_task.execution_context_id is None
