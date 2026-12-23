@@ -8,6 +8,7 @@ import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
 from functools import wraps
 from typing import Any, ParamSpec, TypeVar
 from urllib.parse import urlsplit
@@ -69,6 +70,11 @@ OPERATION_PARAMETERS = frozenset(
         "width",
     }
 )
+
+PLATFORMS = {
+    "macOS": re.compile(r"\b(mac|macos|mac os|os x|macbook|imac)\b", re.IGNORECASE),
+    "Windows": re.compile(r"\b(windows|win ?1[01])\b", re.IGNORECASE),
+}
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -141,6 +147,29 @@ def terms(value: str) -> set[str]:
     }
 
 
+def platforms(value: str) -> list[str]:
+    return [name for name, pattern in PLATFORMS.items() if pattern.search(value)]
+
+
+def upload_date(value: object) -> date | None:
+    try:
+        return datetime.strptime(str(value), "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+def preference(query: str, tutorial: Tutorial) -> int:
+    """Ranking bonus for recent videos on the requested system; never excludes a video."""
+    points = 0
+    if tutorial.uploaded:
+        age = (date.today() - date.fromisoformat(tutorial.uploaded)).days
+        points += 15 if age <= 365 else 10 if age <= 730 else 0
+    wanted = set(platforms(query))
+    if wanted and tutorial.platforms:
+        points += 15 if wanted & set(tutorial.platforms) else -20
+    return points
+
+
 def rank_metadata(query: str, data: dict[str, Any], language: str) -> Tutorial | None:
     video_id = str(data.get("id", ""))
     if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) or data.get("is_live"):
@@ -196,6 +225,24 @@ def rank_metadata(query: str, data: dict[str, Any], language: str) -> Tutorial |
     if versions and versions <= title_versions:
         score += 10
         reasons.append("Requested version appears in the title")
+    uploaded = upload_date(data.get("upload_date"))
+    if uploaded is None:
+        reasons.append("Upload date unknown")
+    elif (date.today() - uploaded).days > 730:
+        reasons.append(f"Warning: older than 2 years (uploaded {uploaded.isoformat()})")
+    else:
+        reasons.append(f"Uploaded {uploaded.isoformat()}")
+    # Titles and tags name the system more reliably than long link-filled descriptions.
+    shown = platforms(
+        " ".join(
+            [title, *map(str, data.get("tags") or []), str(data.get("description") or "")[:500]]
+        )
+    )
+    wanted = platforms(query)
+    if wanted and not shown:
+        reasons.append("Operating system not stated")
+    elif wanted and not set(wanted) & set(shown):
+        reasons.append(f"Warning: made for {' and '.join(shown)}, not {' and '.join(wanted)}")
     return Tutorial(
         video_id=video_id,
         title=title,
@@ -206,6 +253,8 @@ def rank_metadata(query: str, data: dict[str, Any], language: str) -> Tutorial |
         chapters=chapters,
         score=score,
         reasons=reasons,
+        uploaded=uploaded.isoformat() if uploaded else None,
+        platforms=shown,
     )
 
 
@@ -429,7 +478,13 @@ class TutorialSearch:
         with ThreadPoolExecutor(max_workers=3) as workers:
             assessed = [item for item in workers.map(assess, candidates) if item is not None]
         # 近似相同的质量分数优先选择更短的视频, 避免字幕覆盖率的小数误差决定结果。
-        assessed.sort(key=lambda item: (-round(item.score, 1), item.duration, item.video_id))
+        assessed.sort(
+            key=lambda item: (
+                -round(item.score + preference(query, item), 1),
+                item.duration,
+                item.video_id,
+            )
+        )
         # 质量阈值拒绝空洞字幕, 返回结果均已实际读取字幕。
         selected = [item for item in assessed if item.score >= 40][:limit]
         if not selected:

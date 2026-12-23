@@ -1120,3 +1120,29 @@ def test_standalone_provider_options_are_unavailable(store: FastStore) -> None:
         )
         assert result.exit_code == 2
         assert "No such option" in result.output
+
+
+def test_ranking_prefers_recent_videos_for_the_requested_system() -> None:
+    from datetime import date, timedelta
+
+    from video_to_skill.tutorial_search import preference
+
+    def candidate(title: str, days: int) -> Tutorial:
+        raw = {
+            "id": "abcdefghijk",
+            "title": title,
+            "duration": 120,
+            "upload_date": (date.today() - timedelta(days=days)).strftime("%Y%m%d"),
+            "subtitles": {"en": [{"ext": "vtt"}]},
+        }
+        result = rank_metadata("OBS macOS noise filter", raw, "en")
+        assert result is not None
+        return result
+
+    new_mac = candidate("OBS noise filter on macOS", 30)
+    old_windows = candidate("OBS noise filter on Windows", 2000)
+    query = "OBS macOS noise filter"
+    assert preference(query, new_mac) == 30
+    assert preference(query, old_windows) == -20
+    assert any(reason.startswith("Warning: older") for reason in old_windows.reasons)
+    assert any(reason.startswith("Warning: made for Windows") for reason in old_windows.reasons)

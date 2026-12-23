@@ -12,13 +12,18 @@ description: "Learn unfamiliar software operations from video tutorials, or turn
 This applies only when the user did not ask for this skill in their current request (no `/video-to-skill` or `$video-to-skill`, no explicit wish to learn from a video or to build a Skill):
 
 1. `recall` is local and needs no confirmation. Use a ready operation if it fits.
-2. Before `search`, `learn` or `run`, ask once with the host's question tool (Claude Code: `AskUserQuestion`), in the user's language. State the operation you want to learn, and that it costs a video search plus an extra agent on their usage limit. Options: learn from a video, or continue without. Without an explicit yes, carry on with the task without learning. A yes covers that one operation only.
+2. `search` is allowed without asking: it starts no worker.
+3. Before `learn` or `run`, ask once with the host's question tool (Claude Code: `AskUserQuestion`), in the user's language. State the operation you want to learn and that it costs an extra agent on their usage limit. Offer the found videos with title, channel, upload date, operating system and any warning; the user may also give their own link, or continue without. Without an explicit yes, carry on with the task without learning. A yes covers that one operation only.
 
 Switch: if the environment variable `VIDEO_TO_SKILL_AUTO_LEARN` is `1`, skip the question and learn automatically.
 
 For a blocked software operation, read [Fast learning](references/fast-learning.md). Recall ready local knowledge, acquire evidence, dispatch the returned task to a native host subagent, and validate its result before saving or applying the operation. For a full video or course, follow the workflow below.
 
 Own the complete workflow from source discovery through installation of one or more focused, reusable Skills—not a transcript summary.
+
+## Choose the source video
+
+Put the user's operating system and installed software version into the query; look the version up when you can. If the user gave a link, pass it with `--url`. Otherwise run `search`, pick the best match for that system and version, and pass its URL to `learn --url`. Always name title, channel, upload date and operating system of the video used, and repeat any warning (older than 2 years, other operating system, other version).
 
 ## Core Rules
 

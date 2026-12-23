@@ -2,10 +2,19 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from video_to_skill.errors import ProcessingError
 from video_to_skill.url_security import has_sensitive_url_parameters
@@ -96,6 +105,18 @@ class Tutorial(FastModel):
     chapters: list[TutorialChapter] = Field(default_factory=list, max_length=200)
     score: float = 0
     reasons: list[Text] = Field(default_factory=list, max_length=10)
+    uploaded: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    platforms: list[str] = Field(default_factory=list, max_length=2)
+
+    @model_serializer(mode="wrap")
+    def omit_unknown(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        # Saved lesson ids hash this dump: absent values must not change older ids.
+        data: dict[str, Any] = handler(self)
+        return {
+            key: value
+            for key, value in data.items()
+            if key not in {"uploaded", "platforms"} or value
+        }
 
     @property
     def url(self) -> str:
