@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import httpx
 import webvtt
 
-from video_to_skill.errors import ProcessingError, VideoToSkillError
+from video_to_skill.errors import ProcessingError, RateLimitedError, VideoToSkillError
 from video_to_skill.fast_models import (
     Cue,
     Tutorial,
@@ -76,6 +76,11 @@ PLATFORMS = {
     "Windows": re.compile(r"\b(windows|win ?1[01])\b", re.IGNORECASE),
 }
 
+CAPTION_TARGET = 3
+RATE_LIMIT_MESSAGE = (
+    "YouTube is rate limiting this connection (HTTP 429). Stop searching and try again later."
+)
+
 P = ParamSpec("P")
 T = TypeVar("T")
 
@@ -85,6 +90,8 @@ def candidate_result(function: Callable[P, T]) -> Callable[P, T | None]:
     def evaluate(*args: P.args, **kwargs: P.kwargs) -> T | None:
         try:
             return function(*args, **kwargs)
+        except RateLimitedError:
+            raise
         except (VideoToSkillError, httpx.RequestError, ValueError):
             # 无法取得或验证当前候选的依据时, 排除当前候选。
             return None
@@ -125,6 +132,8 @@ def ytdlp(arguments: list[str], *, timeout: int = 60) -> str:
         check=False,
     )
     if result.returncode:
+        if "HTTP Error 429" in result.stderr:
+            raise RateLimitedError(RATE_LIMIT_MESSAGE)
         if "Sign in to confirm" in result.stderr:
             raise ProcessingError(
                 f"YouTube requires sign-in for video {target.rsplit('=', 1)[-1] if not search else 'search'}. Use an authorized session with the existing course workflow."
@@ -403,6 +412,8 @@ class TutorialSearch:
             httpx.Client(timeout=30, follow_redirects=False, trust_env=True) as client,
             client.stream("GET", track) as response,
         ):
+            if response.status_code == 429:
+                raise RateLimitedError(RATE_LIMIT_MESSAGE)
             if response.status_code != 200:
                 raise ProcessingError(f"YouTube captions returned HTTP {response.status_code}")
             for chunk in response.iter_bytes():
@@ -475,8 +486,24 @@ class TutorialSearch:
                 update={"score": item.score + score, "reasons": [*item.reasons, reason]}
             )
 
-        with ThreadPoolExecutor(max_workers=3) as workers:
-            assessed = [item for item in workers.map(assess, candidates) if item is not None]
+        # Captions are the requests YouTube throttles first: fetch them one by one, best
+        # candidates first, and stop as soon as enough of them are usable.
+        candidates.sort(key=lambda item: (-(item.score + preference(query, item)), item.video_id))
+        assessed: list[Tutorial] = []
+        limited: RateLimitedError | None = None
+        for position, candidate in enumerate(candidates):
+            enough = min(limit, CAPTION_TARGET)
+            if len(assessed) >= enough or (position >= CAPTION_TARGET and assessed):
+                break
+            try:
+                result = assess(candidate)
+            except RateLimitedError as error:
+                limited = error
+                break
+            if result is not None and result.score >= 40:
+                assessed.append(result)
+        if limited is not None and not assessed:
+            raise limited
         # 近似相同的质量分数优先选择更短的视频, 避免字幕覆盖率的小数误差决定结果。
         assessed.sort(
             key=lambda item: (
@@ -486,11 +513,14 @@ class TutorialSearch:
             )
         )
         # 质量阈值拒绝空洞字幕, 返回结果均已实际读取字幕。
-        selected = [item for item in assessed if item.score >= 40][:limit]
+        selected = assessed[:limit]
         if not selected:
             raise ProcessingError(
                 "No relevant captioned tutorial met the quality threshold; refine the software, version, and operation"
             )
+        if limited is not None:
+            # A search cut short by the block is not worth remembering.
+            return selected, False
         self.store.write(
             "search",
             key,
