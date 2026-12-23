@@ -7,6 +7,15 @@ description: "Learn unfamiliar software operations from video tutorials, or turn
 
 # Video-to-Skill
 
+## Confirm before self-started learning
+
+This applies only when the user did not ask for this skill in their current request (no `/video-to-skill` or `$video-to-skill`, no explicit wish to learn from a video or to build a Skill):
+
+1. `recall` is local and needs no confirmation. Use a ready operation if it fits.
+2. Before `search`, `learn` or `run`, ask once with the host's question tool (Claude Code: `AskUserQuestion`), in the user's language. State the operation you want to learn, and that it costs a video search plus an extra agent on their usage limit. Options: learn from a video, or continue without. Without an explicit yes, carry on with the task without learning. A yes covers that one operation only.
+
+Switch: if the environment variable `VIDEO_TO_SKILL_AUTO_LEARN` is `1`, skip the question and learn automatically.
+
 For a blocked software operation, read [Fast learning](references/fast-learning.md). Recall ready local knowledge, acquire evidence, dispatch the returned task to a native host subagent, and validate its result before saving or applying the operation. For a full video or course, follow the workflow below.
 
 Own the complete workflow from source discovery through installation of one or more focused, reusable Skills—not a transcript summary.
