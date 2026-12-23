@@ -1218,7 +1218,7 @@ def test_import_browser_transcript_without_caption_download(
     )
     url = "https://www.youtube.com/watch?v=abcdefghijk"
     file = tmp_path / "transcript.txt"
-    file.write_text("0:00\nOpen the File menu\n0:12 select New\n", encoding="utf-8")
+    file.write_text("0:00\n0 Sekunden\nOpen the File menu\n0:12 select New\n", encoding="utf-8")
     result = CliRunner().invoke(
         app,
         [
@@ -1233,5 +1233,6 @@ def test_import_browser_transcript_without_caption_download(
     search = TutorialSearch(store)
     cues = search.captions(search.inspect("Blender glass", url, "auto"))
     assert [(cue.start, cue.end) for cue in cues] == [(0, 12), (12, 30)]
+    assert cues[0].text == "Open the File menu"
     with pytest.raises(ProcessingError):
         parse_transcript("no timestamps here", 30)

@@ -340,6 +340,12 @@ def parse_vtt(content: str, duration: float) -> list[Cue]:
 
 TIMESTAMP_LINE = re.compile(r"^\s*(?:(\d{1,2}):)?(\d{1,2}):([0-5]\d)(?:\s+(.*))?$")
 
+# Screen-reader label under each timestamp ("1 Minute, 6 Sekunden", "9 seconds"), not speech.
+SPOKEN_TIME = re.compile(
+    r"^\d+ (?:hours?|minutes?|seconds?|Stunden?|Minuten?|Sekunden?)"
+    r"(?:, \d+ (?:minutes?|seconds?|Minuten?|Sekunden?))*$"
+)
+
 
 def parse_transcript(content: str, duration: float) -> list[Cue]:
     """Parse WebVTT, or a transcript copied from the video page ("1:05 text" lines)."""
@@ -354,6 +360,8 @@ def parse_transcript(content: str, duration: float) -> list[Cue]:
                 raise ProcessingError("Transcript timestamps must not go backwards")
             segments.append((start, [match[4]] if match[4] else []))
         elif segments and line.strip():
+            if not segments[-1][1] and SPOKEN_TIME.match(line.strip()):
+                continue
             segments[-1][1].append(line.strip())
     spoken = [(start, " ".join(text).replace("-->", "->")) for start, text in segments if text]
     if not spoken:
