@@ -78,7 +78,8 @@ PLATFORMS = {
 
 CAPTION_TARGET = 3
 RATE_LIMIT_MESSAGE = (
-    "YouTube is rate limiting this connection (HTTP 429). Stop searching and try again later."
+    "YouTube is rate limiting this connection (HTTP 429). Stop searching and try again later, "
+    "or import the transcript from your browser with import-captions."
 )
 
 P = ParamSpec("P")
@@ -337,6 +338,39 @@ def parse_vtt(content: str, duration: float) -> list[Cue]:
     return result
 
 
+TIMESTAMP_LINE = re.compile(r"^\s*(?:(\d{1,2}):)?(\d{1,2}):([0-5]\d)(?:\s+(.*))?$")
+
+
+def parse_transcript(content: str, duration: float) -> list[Cue]:
+    """Parse WebVTT, or a transcript copied from the video page ("1:05 text" lines)."""
+    if content.lstrip("\ufeff").startswith("WEBVTT"):
+        return parse_vtt(content.lstrip("\ufeff"), duration)
+    segments: list[tuple[int, list[str]]] = []
+    for line in content.splitlines():
+        match = TIMESTAMP_LINE.match(line)
+        if match:
+            start = int(match[1] or 0) * 3600 + int(match[2]) * 60 + int(match[3])
+            if segments and start < segments[-1][0]:
+                raise ProcessingError("Transcript timestamps must not go backwards")
+            segments.append((start, [match[4]] if match[4] else []))
+        elif segments and line.strip():
+            segments[-1][1].append(line.strip())
+    spoken = [(start, " ".join(text).replace("-->", "->")) for start, text in segments if text]
+    if not spoken:
+        raise ProcessingError('No timed transcript lines found; expected lines such as "1:05 text"')
+
+    def stamp(seconds: float) -> str:
+        minutes, rest = divmod(seconds, 60)
+        hours, minutes = divmod(int(minutes), 60)
+        return f"{hours:02d}:{minutes:02d}:{rest:06.3f}"
+
+    blocks = []
+    for index, (start, text) in enumerate(spoken):
+        end = spoken[index + 1][0] if index + 1 < len(spoken) else max(duration, start + 1)
+        blocks.append(f"{stamp(start)} --> {stamp(max(end, start + 1))}\n{text}")
+    return parse_vtt("WEBVTT\n\n" + "\n\n".join(blocks) + "\n", duration)
+
+
 def caption_score(cues: list[Cue], duration: float) -> tuple[float, str]:
     covered = 0.0
     last_end = 0.0
@@ -423,6 +457,16 @@ class TutorialSearch:
         cues = parse_vtt(content.decode("utf-8-sig"), tutorial.duration)
         self.store.write("media", key, [cue.model_dump(mode="json") for cue in cues])
         return cues
+
+    def import_captions(
+        self, query: str, url: str, content: str, *, language: str = "auto"
+    ) -> tuple[Tutorial, list[Cue]]:
+        """Store a transcript read elsewhere, so learning needs no caption download."""
+        tutorial = self.inspect(normalize_query(query), url, language)
+        cues = parse_transcript(content, tutorial.duration)
+        key = self.store.key(["captions", tutorial.video_id, tutorial.language])
+        self.store.write("media", key, [cue.model_dump(mode="json") for cue in cues])
+        return tutorial, cues
 
     def search(
         self, query: str, *, language: str = "auto", limit: int = 3, refresh: bool = False

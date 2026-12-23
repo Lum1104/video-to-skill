@@ -49,6 +49,7 @@ from video_to_skill.tutorial_search import (
     candidate_result,
     caption_score,
     caption_url,
+    parse_transcript,
     parse_vtt,
     rank_metadata,
 )
@@ -1197,3 +1198,40 @@ def test_search_stops_at_the_first_rate_limit(
     with pytest.raises(RateLimitedError):
         TutorialSearch(store).search("Blender glass")
     assert len(fetched) == 1
+
+
+def test_import_browser_transcript_without_caption_download(
+    store: FastStore, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        TutorialSearch,
+        "_metadata",
+        lambda self, url: {
+            "id": "abcdefghijk",
+            "title": "Blender glass",
+            "duration": 30,
+            "subtitles": {"en": [{"ext": "vtt", "url": "https://example.invalid"}]},
+        },
+    )
+    monkeypatch.setattr(
+        "video_to_skill.tutorial_search.caption_url", lambda *args: "https://example.invalid"
+    )
+    url = "https://www.youtube.com/watch?v=abcdefghijk"
+    file = tmp_path / "transcript.txt"
+    file.write_text("0:00\nOpen the File menu\n0:12 select New\n", encoding="utf-8")
+    result = CliRunner().invoke(
+        app,
+        [
+            "import-captions",
+            "Blender glass",
+            *("--url", url),
+            *("--file", str(file)),
+            *("--cache", str(store.root)),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    search = TutorialSearch(store)
+    cues = search.captions(search.inspect("Blender glass", url, "auto"))
+    assert [(cue.start, cue.end) for cue in cues] == [(0, 12), (12, 30)]
+    with pytest.raises(ProcessingError):
+        parse_transcript("no timestamps here", 30)
