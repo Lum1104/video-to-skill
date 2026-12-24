@@ -3,7 +3,6 @@ name: Release
 on:
   release:
     types: [published]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,32 +17,13 @@ jobs:
           python-version: "3.12"
       - run: uv build
       - name: Require the release tag to match the package version
-        if: github.event_name == 'release'
         run: test -f "dist/video_to_skill-${GITHUB_REF_NAME#v}-py3-none-any.whl"
       - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
 
-  # Manual runs publish to TestPyPI only.
-  testpypi:
-    if: github.event_name == 'workflow_dispatch'
-    needs: build
-    runs-on: ubuntu-latest
-    environment: testpypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: dist
-          path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          repository-url: https://test.pypi.org/legacy/
-
   pypi:
-    if: github.event_name == 'release'
     needs: build
     runs-on: ubuntu-latest
     environment: pypi
