@@ -84,7 +84,7 @@ Invoke the installed Skill:
 
 The engine validates the subagent's result before the operation can be displayed, installed, or recalled. The operation card shows timestamp links, supported shortcuts, and up to three video frames. The main agent can then apply the steps to your task and verify the result. Saved operations remain available for later use.
 
-When the agent starts learning on its own, it checks saved operations first and asks before searching for new ones. Set `VIDEO_TO_SKILL_AUTO_LEARN=1` to skip that question.
+When the agent starts learning on its own, it checks saved operations first, then shows the videos it found (date and operating system included) and asks before learning from one. The search prefers recent videos for your operating system and warns about old or mismatching ones. Set `VIDEO_TO_SKILL_AUTO_LEARN=1` to skip that question.
 
 Authoring uses your host's existing model through its native subagent tools. The [operation-learning guide](docs/fast-learning.md) covers the CLI and MCP task protocol, runtime requirements, local recall, and card options.
 
