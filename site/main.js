@@ -113,7 +113,7 @@
   try { saved = localStorage.getItem("lang"); } catch {}
   const initial = ["en", "zh"].includes(param)
     ? param
-    : saved || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
+    : saved || "en";
   if (initial === "zh") apply("zh");
 
   toggle.addEventListener("click", () => {
