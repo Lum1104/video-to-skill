@@ -1,3 +1,12 @@
+<p align="center">
+  <a href="https://lum.is-a.dev/video-to-skill/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png" />
+      <img src="docs/logo-light.png" alt="video-to-skill" width="360" />
+    </picture>
+  </a>
+</p>
+
 # video-to-skill
 
 [English](README.md) | **中文**
