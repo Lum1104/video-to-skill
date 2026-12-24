@@ -386,6 +386,7 @@ def parse_transcript(content: str, duration: float) -> list[Cue]:
         raise ProcessingError("Caption file exceeds 2 MiB")
     if content.lstrip("\ufeff").startswith("WEBVTT"):
         return parse_vtt(content.lstrip("\ufeff"), duration)
+    clean_text(content)
     segments: list[tuple[int, list[str]]] = []
     for line in content.splitlines():
         match = TIMESTAMP_LINE.match(line)
@@ -418,18 +419,15 @@ def parse_transcript(content: str, duration: float) -> list[Cue]:
     if not spoken:
         raise ProcessingError('No timed transcript lines found; expected lines such as "1:05 text"')
 
-    def stamp(seconds: float) -> str:
-        minutes, rest = divmod(seconds, 60)
-        hours, minutes = divmod(int(minutes), 60)
-        return f"{hours:02d}:{minutes:02d}:{rest:06.3f}"
-
-    blocks = []
-    for index, (start, text) in enumerate(spoken):
-        if "-->" in text:
-            raise ProcessingError("Transcript text contains a WebVTT timing delimiter")
-        end = spoken[index + 1][0] if index + 1 < len(spoken) else max(duration, start + 1)
-        blocks.append(f"{stamp(start)} --> {stamp(max(end, start + 1))}\n{text}")
-    return parse_vtt("WEBVTT\n\n" + "\n\n".join(blocks) + "\n", duration)
+    return [
+        Cue(
+            id=f"cue-{index + 1}",
+            start=start,
+            end=spoken[index + 1][0] if index + 1 < len(spoken) else duration,
+            text=" ".join(text.split()),
+        )
+        for index, (start, text) in enumerate(spoken)
+    ]
 
 
 def caption_score(cues: list[Cue], duration: float) -> tuple[float, str]:

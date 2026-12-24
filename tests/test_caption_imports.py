@@ -16,7 +16,6 @@ from video_to_skill.tutorial_search import TutorialSearch, parse_transcript
         "0:00 Select File\n0:00 Open New",
         "0:30 Select File",
         "0:60:00 Select File",
-        "0:00 Select File --> New",
         "No timestamped operation",
         "0:00 " + "x" * (2 * 1024 * 1024),
     ],
@@ -50,6 +49,29 @@ def test_transcript_keeps_time_phrases_that_are_not_timestamp_labels(speech: str
         (0, 12, speech),
         (12, 30, "Select File"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("Open File", "Open File Explorer"),
+        ("Open File Explorer", "Open File"),
+        ("Select File", "Select File"),
+        ("Open the File menu", "File menu contains New"),
+    ],
+)
+def test_plain_transcript_preserves_neighboring_steps(first: str, second: str) -> None:
+    cues = parse_transcript(f"0:00 {first}\n0:05 {second}", 10)
+    assert [(cue.start, cue.end, cue.text) for cue in cues] == [
+        (0, 5, first),
+        (5, 10, second),
+    ]
+
+
+@pytest.mark.parametrize("text", ["Select File --> New", "Insert <div> and </div>"])
+def test_plain_transcript_preserves_literal_text(text: str) -> None:
+    cues = parse_transcript(f"0:00 {text}", 10)
+    assert [(cue.start, cue.end, cue.text) for cue in cues] == [(0, 10, text)]
 
 
 @pytest.mark.parametrize(
