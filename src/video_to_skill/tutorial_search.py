@@ -7,16 +7,17 @@ import shutil
 import sys
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import date, datetime
 from functools import wraps
+from threading import Event
 from typing import Any, ParamSpec, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
 import webvtt
 
-from video_to_skill.errors import ProcessingError, VideoToSkillError
+from video_to_skill.errors import ProcessingError, RateLimitedError, VideoToSkillError
 from video_to_skill.fast_models import (
     Cue,
     Tutorial,
@@ -79,6 +80,11 @@ PLATFORMS = {
     ),
 }
 
+CAPTION_TARGET = 3
+RATE_LIMIT_MESSAGE = (
+    "YouTube is rate limiting this connection (HTTP 429). Stop searching and try again later."
+)
+
 P = ParamSpec("P")
 T = TypeVar("T")
 
@@ -88,11 +94,44 @@ def candidate_result(function: Callable[P, T]) -> Callable[P, T | None]:
     def evaluate(*args: P.args, **kwargs: P.kwargs) -> T | None:
         try:
             return function(*args, **kwargs)
+        except RateLimitedError:
+            raise
         except (VideoToSkillError, httpx.RequestError, ValueError):
             # 无法取得或验证当前候选的依据时, 排除当前候选。
             return None
 
     return evaluate
+
+
+def inspect_candidates(
+    entries: list[dict[str, Any]],
+    inspect: Callable[[dict[str, Any]], Tutorial | None],
+) -> list[Tutorial]:
+    stopped = Event()
+
+    def inspect_unless_stopped(entry: dict[str, Any]) -> Tutorial | None:
+        if stopped.is_set():
+            return None
+        return inspect(entry)
+
+    def stop_on_rate_limit(future: Future[Tutorial | None]) -> None:
+        if isinstance(future.exception(), RateLimitedError):
+            stopped.set()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        futures = []
+        for entry in entries:
+            if stopped.is_set():
+                break
+            future = workers.submit(inspect_unless_stopped, entry)
+            future.add_done_callback(stop_on_rate_limit)
+            futures.append(future)
+        candidates = []
+        for future in as_completed(futures):
+            candidate = future.result()
+            if candidate is not None:
+                candidates.append(candidate)
+    return candidates
 
 
 def ytdlp(arguments: list[str], *, timeout: int = 60) -> str:
@@ -128,6 +167,8 @@ def ytdlp(arguments: list[str], *, timeout: int = 60) -> str:
         check=False,
     )
     if result.returncode:
+        if "HTTP Error 429" in result.stderr:
+            raise RateLimitedError(RATE_LIMIT_MESSAGE)
         if "Sign in to confirm" in result.stderr:
             raise ProcessingError(
                 f"YouTube requires sign-in for video {target.rsplit('=', 1)[-1] if not search else 'search'}. Use an authorized session with the existing course workflow."
@@ -364,6 +405,7 @@ class TutorialSearch:
     def __init__(self, store: FastStore):
         self.store = store
         self._tracks: dict[tuple[str, str], str] = {}
+        self.warnings: list[str] = []
 
     def _metadata(self, url: str) -> dict[str, Any]:
         # 字幕检查不要求视频格式可下载; 仍然检查实际字幕内容。
@@ -405,6 +447,8 @@ class TutorialSearch:
             httpx.Client(timeout=30, follow_redirects=False, trust_env=True) as client,
             client.stream("GET", track) as response,
         ):
+            if response.status_code == 429:
+                raise RateLimitedError(RATE_LIMIT_MESSAGE)
             if response.status_code != 200:
                 raise ProcessingError(f"YouTube captions returned HTTP {response.status_code}")
             for chunk in response.iter_bytes():
@@ -418,6 +462,7 @@ class TutorialSearch:
     def search(
         self, query: str, *, language: str = "auto", limit: int = 3, refresh: bool = False
     ) -> tuple[list[Tutorial], bool]:
+        self.warnings = []
         query = normalize_query(query)
         if not 1 <= limit <= 5:
             raise ProcessingError("Search limit must be between 1 and 5")
@@ -426,7 +471,8 @@ class TutorialSearch:
         key = self.store.key([query.casefold(), language, limit])
         cached = None if refresh else self.store.read("search", key)
         if cached is not None and self.store.fresh(cached, 7 * 86400):
-            return [Tutorial.model_validate(item) for item in cached["tutorials"]], True
+            tutorials = [Tutorial.model_validate(item) for item in cached["tutorials"]]
+            return tutorials[: min(limit, CAPTION_TARGET)], True
         raw = json.loads(
             ytdlp(
                 [
@@ -463,9 +509,7 @@ class TutorialSearch:
         entries.sort(
             key=lambda entry: len(terms(query) & terms(str(entry.get("title", "")))), reverse=True
         )
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            candidates = [item for item in workers.map(inspect, entries[:8]) if item is not None]
-        candidates.sort(key=lambda item: (-item.score, item.video_id))
+        candidates = inspect_candidates(entries[:8], inspect)
 
         @candidate_result
         def assess(item: Tutorial) -> Tutorial | None:
@@ -477,8 +521,22 @@ class TutorialSearch:
                 update={"score": item.score + score, "reasons": [*item.reasons, reason]}
             )
 
-        with ThreadPoolExecutor(max_workers=3) as workers:
-            assessed = [item for item in workers.map(assess, candidates) if item is not None]
+        candidates.sort(key=lambda item: (-(item.score + preference(query, item)), item.video_id))
+        assessed: list[Tutorial] = []
+        limited: RateLimitedError | None = None
+        for position, candidate in enumerate(candidates):
+            enough = min(limit, CAPTION_TARGET)
+            if len(assessed) >= enough or (position >= CAPTION_TARGET and assessed):
+                break
+            try:
+                result = assess(candidate)
+            except RateLimitedError as error:
+                limited = error
+                break
+            if result is not None and result.score >= 40:
+                assessed.append(result)
+        if limited is not None and not assessed:
+            raise limited
         # 近似相同的质量分数优先选择更短的视频, 避免字幕覆盖率的小数误差决定结果。
         assessed.sort(
             key=lambda item: (
@@ -488,11 +546,14 @@ class TutorialSearch:
             )
         )
         # 质量阈值拒绝空洞字幕, 返回结果均已实际读取字幕。
-        selected = [item for item in assessed if item.score >= 40][:limit]
+        selected = assessed[:limit]
         if not selected:
             raise ProcessingError(
                 "No relevant captioned tutorial met the quality threshold; refine the software, version, and operation"
             )
+        if limited is not None:
+            self.warnings.append(str(limited))
+            return selected, False
         self.store.write(
             "search",
             key,
