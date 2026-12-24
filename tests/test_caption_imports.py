@@ -43,6 +43,30 @@ def test_transcript_formats_keep_timestamps_and_text(content: str) -> None:
     ]
 
 
+@pytest.mark.parametrize("speech", ["9 seconds", "1 Minute, 6 Sekunden"])
+def test_transcript_keeps_time_phrases_that_are_not_timestamp_labels(speech: str) -> None:
+    cues = parse_transcript(f"0:00\n{speech}\n0:12 Select File", 30)
+    assert [(cue.start, cue.end, cue.text) for cue in cues] == [
+        (0, 12, speech),
+        (12, 30, "Select File"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("timestamp", "label", "start"),
+    [
+        ("0:09", "9 seconds", 9),
+        ("1:06", "1 Minute, 6 Sekunden", 66),
+        ("1:01:06", "1 hour, 1 minute, 6 seconds", 3666),
+    ],
+)
+def test_transcript_removes_matching_timestamp_labels(
+    timestamp: str, label: str, start: int
+) -> None:
+    cues = parse_transcript(f"{timestamp}\n{label}\nSelect File", start + 12)
+    assert [(cue.start, cue.end, cue.text) for cue in cues] == [(start, start + 12, "Select File")]
+
+
 @pytest.mark.parametrize("ready", [False, True])
 def test_corrected_import_updates_existing_requests_without_network(
     tmp_path: Path, ready: bool

@@ -399,8 +399,20 @@ def parse_transcript(content: str, duration: float) -> list[Cue]:
                 raise ProcessingError("Transcript timestamps must be strictly increasing")
             segments.append((start, [match[4]] if match[4] else []))
         elif segments and line.strip():
-            if not segments[-1][1] and SPOKEN_TIME.match(line.strip()):
-                continue
+            if not segments[-1][1] and SPOKEN_TIME.fullmatch(line.strip()):
+                label_seconds = sum(
+                    int(amount)
+                    * (
+                        3600
+                        if unit.startswith(("hour", "Stund"))
+                        else 60
+                        if unit.startswith(("minute", "Minut"))
+                        else 1
+                    )
+                    for amount, unit in re.findall(r"(\d+) (\w+)", line)
+                )
+                if label_seconds == segments[-1][0]:
+                    continue
             segments[-1][1].append(line.strip())
     spoken = [(start, " ".join(text)) for start, text in segments if text]
     if not spoken:
