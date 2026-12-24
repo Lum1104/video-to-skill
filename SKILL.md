@@ -23,7 +23,7 @@ Own the complete workflow from source discovery through installation of one or m
 
 ## Choose the source video
 
-Put the user's operating system and installed software version into the query; look the version up when you can. If the user gave a link, pass it with `--url`. Otherwise run `search`, pick the best match for that system and version, and pass its URL to `learn --url`. Always name title, channel, upload date and operating system of the video used, and repeat any warning (older than 2 years, other operating system, other version).
+For operation learning, put the user's operating system and installed software version into the query; look the version up when you can. If the user gave a video link, pass it with `learn --url` or the `url` argument of `learn_operation`. Otherwise run `search`, select a video that fits the requested operation, system and version, and pass the chosen URL to learning. Always name title, channel, upload date and operating system of the video used, and repeat any warning (older than 2 years, other operating system, other version). Full video and course conversions use the source arguments of `run` as described below.
 
 ## Core Rules
 

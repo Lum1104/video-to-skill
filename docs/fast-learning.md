@@ -17,7 +17,7 @@ Python 3.11–3.13 is required. FFmpeg is required for video frames. YouTube ext
 
 ```bash
 video-to-skill search "Blender 4.3 glass dispersion" --language en --limit 3
-video-to-skill learn "Blender 4.3 glass dispersion" --json
+video-to-skill learn "Blender 4.3 glass dispersion" --url CHOSEN_URL --json
 ```
 
 When learning returns `actions-required`, the host dispatches the returned `operation-author` action to a native subagent. The worker reads `task.json`, `packet.json`, and `result-schema.json` at `task_path`, writes the result to the specified output path, and submits it:
@@ -59,7 +59,9 @@ Authoring runs through the host's existing model session and native subagent too
 
 ## How tutorial selection works
 
-Search retrieves up to eight YouTube results and filters weak title matches before inspecting between three and five candidates using two workers. It rejects live videos, unavailable requested languages, unsuitable durations, and mismatched explicit versions. It scores caption provenance, chapter markers, duration, and query terms. It then reads the captions of up to five candidates using three workers and adds observed caption coverage and operation density. Caption addresses from the inspection are reused immediately and never written to cache. Scores equal to one decimal place prefer the shorter tutorial. Returned videos must pass the content threshold. Scores and selection reasons are included in JSON.
+Search retrieves up to eight YouTube results and filters weak title matches before inspecting candidates using two workers. It rejects live videos, unavailable requested languages, unsuitable durations, and mismatched explicit versions. It scores caption provenance, chapter markers, duration, and query terms, then reads candidate captions using three workers and adds observed caption coverage and operation density. Recent videos and videos matching the requested macOS, Windows or Linux system receive ranking bonuses. System evidence uses the title, then tags, then the description when earlier sources do not name a system. Results include upload dates and warnings for older videos, mismatched systems or missing system information. Caption addresses from the inspection are reused immediately and never written to cache. Scores equal to one decimal place prefer the shorter tutorial. Returned videos must pass the content threshold.
+
+The host shows the source information and passes the chosen or user-supplied URL to `learn --url` or `learn_operation`. Self-started learning requires one confirmation that explains the extra agent usage. An explicit learning request, existing approval for that operation or `VIDEO_TO_SKILL_AUTO_LEARN=1` permits continuation without another question. Recall and search can run without confirmation.
 
 These signals help find usable tutorials; they do not certify creator expertise or technical correctness. The card preserves attribution so the host can inspect the supporting segment.
 
