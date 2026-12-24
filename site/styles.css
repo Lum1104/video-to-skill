@@ -93,9 +93,8 @@ h1 u { white-space: nowrap; text-decoration-color: var(--clay); text-decoration-
 .brand-v { font-family: var(--serif); font-style: italic; letter-spacing: -0.01em; }
 .brand-o { display: inline-block; position: relative; width: 0.5em; height: 0.5em; margin-left: 0.05em; border-radius: 50%; background: var(--clay); transform: translateY(0.03em); }
 .brand-o::after { content: ""; position: absolute; inset: 0; background: var(--logo-bg); clip-path: polygon(38% 27%, 38% 73%, 76% 50%); }
-.brand-ar { position: relative; align-self: center; width: 0.9em; height: 0.5em; margin: 0 0.18em; }
-.brand-ar::before { content: ""; position: absolute; left: 0; right: 0.08em; top: 50%; height: 0.07em; background: var(--clay); transform: translateY(-50%); }
-.brand-ar::after { content: ""; position: absolute; right: 0; top: 50%; width: 0.26em; height: 0.26em; border-top: 0.07em solid var(--clay); border-right: 0.07em solid var(--clay); transform: translateY(-50%) rotate(45deg); }
+.brand-ff { align-self: center; display: inline-flex; gap: 0.03em; margin: 0 0.2em; }
+.brand-ff i { width: 0.2em; height: 0.26em; background: var(--clay); clip-path: polygon(0 0, 100% 50%, 0 100%); }
 .brand-s { font-weight: 700; letter-spacing: -0.03em; }
 .nav-links { display: flex; gap: 28px; margin-left: auto; font-size: 0.95rem; }
 .nav-links a { text-decoration: none; color: var(--slate); transition: color .2s; }
