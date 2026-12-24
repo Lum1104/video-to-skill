@@ -26,7 +26,13 @@ from video_to_skill.models import (
     SourceKind,
     SourcePlatform,
 )
-from video_to_skill.utils import hash_file, require_program, run_command, stable_hash
+from video_to_skill.utils import (
+    hash_file,
+    javascript_runtime,
+    require_program,
+    run_command,
+    stable_hash,
+)
 
 MEDIA_EXTENSIONS = {
     ".mp4",
@@ -418,6 +424,9 @@ class YtDlpSourceAdapter(SourceAdapter):
     def _base_args(self, settings: Settings) -> list[str]:
         require_program(settings.yt_dlp)
         args = [settings.yt_dlp, "--ignore-config", "--no-warnings"]
+        runtime = javascript_runtime()
+        if runtime:
+            args += ["--js-runtimes", runtime]
         if settings.cookies_from_browser:
             args += ["--cookies-from-browser", settings.cookies_from_browser]
         if settings.cookies_file:

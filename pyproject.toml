@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "video-to-skill"
-version = "0.2.0"
+version = "0.2.1"
 description = "Compile courses and tutorial videos into grounded, portable Agent Skills."
 dynamic = ["readme"]
 requires-python = ">=3.11,<3.14"

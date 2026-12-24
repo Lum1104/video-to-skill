@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 import json
 import re
-import shutil
 import sys
 import time
 from collections.abc import Callable
@@ -27,7 +26,7 @@ from video_to_skill.fast_models import (
     youtube_url,
 )
 from video_to_skill.fast_store import FastStore
-from video_to_skill.utils import run_command
+from video_to_skill.utils import javascript_runtime, run_command
 
 ACTION_WORDS = re.compile(
     r"\b(click|press|select|choose|open|drag|set|enable|disable|type|add|connect|"
@@ -148,7 +147,7 @@ def ytdlp(arguments: list[str], *, timeout: int = 60) -> str:
         raise ProcessingError("YouTube acquisition requires a canonical video URL")
     # 官方目标由上面限制; 代理的 Fake-IP 解析不改变允许访问的域名。
     # 保留父进程环境, 让 yt-dlp 使用用户配置的 HTTP(S) 代理。
-    runtime = next((name for name in ("deno", "node") if shutil.which(name)), None)
+    runtime = javascript_runtime()
     if runtime is None:
         raise ProcessingError("YouTube acquisition requires Deno 2.3+ or Node.js 22+ on PATH")
     result = run_command(

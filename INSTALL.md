@@ -15,6 +15,7 @@ Requirements:
 
 - Python 3.11, 3.12, or 3.13 with pip.
 - FFmpeg and ffprobe on `PATH` before media processing.
+- Deno 2.3+ or Node.js 22+ on `PATH` for YouTube sources. The engine enables whichever it finds.
 
 If a system program is missing, explain the prerequisite and obtain approval before installing a system package on the user's behalf.
 

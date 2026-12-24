@@ -39,7 +39,7 @@ video-to-skill install
 
 `video-to-skill install` 会检测本机的 Claude Code、Codex、GitHub Copilot 和 Cursor，检测到哪个就给哪个装上 Skill。想自己指定，用 `--platform claude`（可重复写多个）；想装到当前项目里，加 `--project`。装完后重开一个新会话即可生效。
 
-**环境要求**：Python 3.11–3.13、FFmpeg（`ffmpeg` + `ffprobe`）。Skill 就运行在你执行 `pip install` 的那个 Python 环境里。本地语音转写（`faster-whisper`）和 OCR（`rapidocr`）等可选依赖只在视频确实需要时才装进这个环境。
+**环境要求**：Python 3.11–3.13、FFmpeg（`ffmpeg` + `ffprobe`）。处理 YouTube 视频还需要 `PATH` 上有 Deno 2.3+ 或 Node.js 22+。Skill 就运行在你执行 `pip install` 的那个 Python 环境里。本地语音转写（`faster-whisper`）和 OCR（`rapidocr`）等可选依赖只在视频确实需要时才装进这个环境。
 
 升级用 `pip install -U video-to-skill`，已安装的 Skill 会在下次运行时自动更新。`video-to-skill uninstall` 会移除 Skill，你生成的课程 Skill 不受影响。
 

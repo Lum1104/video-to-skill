@@ -102,6 +102,32 @@ def test_ytdlp_playlist_metadata_is_normalized(monkeypatch: pytest.MonkeyPatch) 
     assert not inspected[0].captions[0].automatic
 
 
+@pytest.mark.parametrize(
+    ("installed", "expected"),
+    [
+        ({"deno", "node"}, ["--js-runtimes", "deno"]),
+        ({"node"}, ["--js-runtimes", "node"]),
+        (set(), []),
+    ],
+)
+def test_course_downloads_enable_the_installed_javascript_runtime(
+    monkeypatch: pytest.MonkeyPatch, installed: set[str], expected: list[str]
+) -> None:
+    from video_to_skill import utils
+
+    real_which = shutil.which
+
+    def which(name: str) -> str | None:
+        if name in {"deno", "node"}:
+            return f"/bin/{name}" if name in installed else None
+        return real_which(name)
+
+    monkeypatch.setattr(utils.shutil, "which", which)
+
+    arguments = YouTubeSourceAdapter()._base_args(Settings(yt_dlp=sys.executable))
+    assert arguments[1:] == ["--ignore-config", "--no-warnings", *expected]
+
+
 def test_ytdlp_playlist_inspection_retains_inaccessible_and_malformed_entries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
