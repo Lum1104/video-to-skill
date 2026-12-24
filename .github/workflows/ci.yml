@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - run: uv sync --locked --extra dev
@@ -43,7 +43,7 @@ jobs:
           echo "TMPDIR=$GITHUB_WORKSPACE/.video-to-skill/ci-tmp" >> "$GITHUB_ENV"
           echo "TEMP=$GITHUB_WORKSPACE/.video-to-skill/ci-tmp" >> "$GITHUB_ENV"
           echo "TMP=$GITHUB_WORKSPACE/.video-to-skill/ci-tmp" >> "$GITHUB_ENV"
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python }}
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -57,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - run: uv build
