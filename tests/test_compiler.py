@@ -46,7 +46,12 @@ from video_to_skill.work import WorkRole
 from video_to_skill.workspace import Workspace
 
 
-def _compiled_workspace(tmp_path: Path, *, review_passes: bool = True) -> Workspace:
+def _compiled_workspace(
+    tmp_path: Path,
+    *,
+    review_passes: bool = True,
+    omit_reviewer_created_at: bool = False,
+) -> Workspace:
     blueprint = _blueprint()
     workspace = Workspace.create(
         root=tmp_path / "workspace",
@@ -179,15 +184,15 @@ def _compiled_workspace(tmp_path: Path, *, review_passes: bool = True) -> Worksp
     )
     review_lease = workspace.lease_work_item(review.id, owner="codex")
     review_result = review_lease.output_directory / "result.json"
-    atomic_write_json(
-        review_result,
-        _review_result(
-            workspace,
-            review,
-            review_lease.token,
-            verdict="pass" if review_passes else "fail",
-        ),
-    )
+    review_payload = _review_result(
+        workspace,
+        review,
+        review_lease.token,
+        verdict="pass" if review_passes else "fail",
+    ).model_dump(mode="json")
+    if omit_reviewer_created_at:
+        del review_payload["producer"]["created_at"]
+    atomic_write_json(review_result, review_payload)
     submit_review_result(workspace, review.id, review_result)
     return workspace
 
@@ -413,6 +418,83 @@ def test_workspace_build_renders_validates_and_installs(tmp_path: Path) -> None:
     assert result.installed_path.is_dir()
     assert result.validation_report_path.is_file()
     assert json.loads(result.validation_report_path.read_text(encoding="utf-8"))["valid"]
+
+
+@pytest.mark.parametrize("omit_reviewer_created_at", [False, True])
+def test_compiler_accepts_matching_review_producer(
+    tmp_path: Path,
+    omit_reviewer_created_at: bool,
+) -> None:
+    workspace = _compiled_workspace(tmp_path, omit_reviewer_created_at=omit_reviewer_created_at)
+
+    blueprint, receipt, _build_directory = compile_workspace_blueprint(workspace)
+    _repeated_blueprint, repeated_receipt, _repeated_directory = compile_workspace_blueprint(
+        workspace
+    )
+
+    assert blueprint.artifact_language == "English"
+    assert repeated_receipt.build_id == receipt.build_id
+
+
+@pytest.mark.parametrize(
+    ("omit_reviewer_created_at", "field", "value"),
+    [
+        pytest.param(False, "created_at", "2000-01-01T00:00:00Z", id="explicit-created-at"),
+        pytest.param(False, "name", "changed-reviewer", id="explicit-name"),
+        pytest.param(False, "model", "changed-model", id="explicit-model"),
+        pytest.param(False, "version", "changed-version", id="explicit-version"),
+        pytest.param(False, "run_id", "changed-run", id="explicit-run-id"),
+        pytest.param(True, "name", "changed-reviewer", id="omitted-name"),
+        pytest.param(True, "model", "changed-model", id="omitted-model"),
+        pytest.param(True, "version", "changed-version", id="omitted-version"),
+        pytest.param(True, "run_id", "changed-run", id="omitted-run-id"),
+    ],
+)
+def test_compiler_refuses_review_producer_mismatch(
+    tmp_path: Path,
+    omit_reviewer_created_at: bool,
+    field: str,
+    value: str,
+) -> None:
+    workspace = _compiled_workspace(tmp_path, omit_reviewer_created_at=omit_reviewer_created_at)
+    critic_record = workspace.canonical_record("critic-report")
+    assert critic_record is not None
+    producer = workspace.work_result_producer(critic_record.producer_task_id)
+    assert producer is not None
+    assert producer[field] != value
+    producer[field] = value
+    with workspace.connect() as connection:
+        connection.execute(
+            "UPDATE work_results SET producer_json=? WHERE task_id=?",
+            (json.dumps(producer), critic_record.producer_task_id),
+        )
+
+    with pytest.raises(
+        ProcessingError,
+        match="Accepted ReviewResult producer differs from stored provenance",
+    ):
+        compile_workspace_blueprint(workspace)
+
+
+@pytest.mark.parametrize("omit_reviewer_created_at", [False, True])
+def test_compiler_refuses_review_without_stored_producer(
+    tmp_path: Path,
+    omit_reviewer_created_at: bool,
+) -> None:
+    workspace = _compiled_workspace(tmp_path, omit_reviewer_created_at=omit_reviewer_created_at)
+    critic_record = workspace.canonical_record("critic-report")
+    assert critic_record is not None
+    with workspace.connect() as connection:
+        connection.execute(
+            "DELETE FROM work_results WHERE task_id=?",
+            (critic_record.producer_task_id,),
+        )
+
+    with pytest.raises(
+        ProcessingError,
+        match="Accepted ReviewResult producer differs from stored provenance",
+    ):
+        compile_workspace_blueprint(workspace)
 
 
 def test_compiler_refuses_failed_review(tmp_path: Path) -> None:

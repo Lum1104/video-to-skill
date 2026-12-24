@@ -74,6 +74,9 @@ OPERATION_PARAMETERS = frozenset(
 PLATFORMS = {
     "macOS": re.compile(r"\b(mac|macos|mac os|os x|macbook|imac)\b", re.IGNORECASE),
     "Windows": re.compile(r"\b(windows|win ?1[01])\b", re.IGNORECASE),
+    "Linux": re.compile(
+        r"\b(linux|ubuntu|debian|fedora|arch linux|opensuse|centos|nixos)\b", re.IGNORECASE
+    ),
 }
 
 CAPTION_TARGET = 3
@@ -241,12 +244,11 @@ def rank_metadata(query: str, data: dict[str, Any], language: str) -> Tutorial |
         reasons.append(f"Warning: older than 2 years (uploaded {uploaded.isoformat()})")
     else:
         reasons.append(f"Uploaded {uploaded.isoformat()}")
-    # Titles and tags name the system more reliably than long link-filled descriptions.
-    shown = platforms(
-        " ".join(
-            [title, *map(str, data.get("tags") or []), str(data.get("description") or "")[:500]]
-        )
-    )
+    shown = platforms(title)
+    if not shown:
+        shown = platforms(" ".join(map(str, data.get("tags") or [])))
+    if not shown:
+        shown = platforms(str(data.get("description") or "")[:500])
     wanted = platforms(query)
     if wanted and not shown:
         reasons.append("Operating system not stated")

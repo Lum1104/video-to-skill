@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import date
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
@@ -106,11 +107,17 @@ class Tutorial(FastModel):
     score: float = 0
     reasons: list[Text] = Field(default_factory=list, max_length=10)
     uploaded: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
-    platforms: list[str] = Field(default_factory=list, max_length=2)
+    platforms: list[str] = Field(default_factory=list, max_length=3)
+
+    @field_validator("uploaded")
+    @classmethod
+    def valid_upload_date(cls, value: str | None) -> str | None:
+        if value is not None:
+            date.fromisoformat(value)
+        return value
 
     @model_serializer(mode="wrap")
     def omit_unknown(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        # Saved lesson ids hash this dump: absent values must not change older ids.
         data: dict[str, Any] = handler(self)
         return {
             key: value
