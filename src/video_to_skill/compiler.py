@@ -48,7 +48,7 @@ from video_to_skill.installation import (
     host_skill_root,
     install_generated_skill,
 )
-from video_to_skill.models import AnalysisDepthContract
+from video_to_skill.models import AnalysisDepthContract, ObservationProducer
 from video_to_skill.orchestration import (
     ArtifactDraftSpec,
     CriticReport,
@@ -234,24 +234,11 @@ def _fresh_canonical_target_snapshot(
 
 def _same_producer(
     stored: dict[str, Any],
-    reparsed: dict[str, Any],
-    raw_result_path: Path,
+    reparsed: ObservationProducer,
 ) -> bool:
-    """Compare a stored producer with the re-parsed accepted result.
-
-    ObservationProducer.created_at defaults to datetime.now(), so when the worker's raw
-    JSON omits it, every re-parse yields a new timestamp and an exact comparison can never
-    pass. Ignore created_at only when the raw result did not supply it; every field the
-    worker did write must still match.
-    """
-    try:
-        raw_producer = json.loads(raw_result_path.read_text(encoding="utf-8")).get("producer")
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError):
-        raw_producer = None
-    if isinstance(raw_producer, dict) and "created_at" not in raw_producer:
-        stored = {k: v for k, v in stored.items() if k != "created_at"}
-        reparsed = {k: v for k, v in reparsed.items() if k != "created_at"}
-    return stored == reparsed
+    excluded_fields = set() if "created_at" in reparsed.model_fields_set else {"created_at"}
+    stored_fields = {key: value for key, value in stored.items() if key not in excluded_fields}
+    return stored_fields == reparsed.model_dump(mode="json", exclude=excluded_fields)
 
 
 def _quality_gate(
@@ -291,8 +278,7 @@ def _quality_gate(
     stored_reviewer = workspace.work_result_producer(review_task.id)
     if stored_reviewer is None or not _same_producer(
         stored_reviewer,
-        accepted_result.producer.model_dump(mode="json"),
-        accepted_result_path,
+        accepted_result.producer,
     ):
         raise ProcessingError("Accepted ReviewResult producer differs from stored provenance")
     if (
