@@ -86,6 +86,8 @@ npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent cl
 
 整理过程通过宿主的原生 subagent 工具使用现有模型能力。CLI 与 MCP 的任务流程、运行环境要求、本地查找和卡片选项见[操作学习指南](docs/fast-learning.md)。
 
+当助手自行决定学习时，会先查找已保存的操作，搜索新教程前会先征求你的同意。设置 `VIDEO_TO_SKILL_AUTO_LEARN=1` 可跳过询问。
+
 ### 通过 MCP 接入助手
 
 Codex、Claude Code 和 Cursor 可以通过 MCP 服务，在执行任务时搜索教程、读取操作证据与视频画面、查找已学操作，并保存 Skill。将宿主的服务命令配置为 `video-to-skill mcp`，具体配置和可选的学习辅助 Skill 见 [MCP 接入说明](docs/fast-learning.md#mcp-setup)。

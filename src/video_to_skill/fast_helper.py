@@ -15,7 +15,12 @@ description: Use when unfamiliar software, a new tool, a confusing interface, an
 
 1. Identify the application, version, operating system, and exact blocked operation.
 2. Call `recall_skills` first. It returns ready operations; check their applicability.
-3. If more evidence is needed, call `learn_operation` with that precise problem.
+3. Before searching for new tutorials or calling `learn_operation`, check whether the user
+   requested or already approved learning for this operation in the conversation, or
+   `VIDEO_TO_SKILL_AUTO_LEARN` is `1`. Otherwise ask once in the user's language, naming the
+   operation and explaining that it uses a video search and an extra agent on their usage
+   limit. Continue without learning unless they explicitly agree. Once authorized, call
+   `learn_operation` with the precise problem; the authorization covers its continuation.
 4. For `actions-required`, use the host's native subagent tool to dispatch every action.
    Use its persona_hint and task_path. Have the worker read task.json, packet.json, and
    result-schema.json, organize the evidence, and write the complete result to result_path.
