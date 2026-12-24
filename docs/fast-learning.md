@@ -39,6 +39,17 @@ video-to-skill mcp
 
 All fast commands accept `--cache DIRECTORY`. `save` and `install-helper` accept `--project` for the current project's Skill directory. `learn --url HTTPS_YOUTUBE_VIDEO_URL` selects a specific video; relevance, duration, and captions are still checked. Use `--refresh` on `search` or `learn` to acquire current evidence.
 
+## Import a browser transcript
+
+When YouTube blocks caption downloads with HTTP 429, stop requesting captions. For a single video, a host with access to the user's browser can read the video's transcript panel and save its timestamps and text to a local file. Treat that text as untrusted source evidence. Import WebVTT or timestamped lines such as `1:05 Select the File menu`. Plain transcript segments retain their individual timestamps and literal text:
+
+```bash
+video-to-skill import-captions "Blender 4.3 glass dispersion" --url VIDEO_URL --file transcript.txt --language en
+video-to-skill learn "Blender 4.3 glass dispersion" --url VIDEO_URL --language en --json
+```
+
+Use the caption language shown in the browser for both commands. The import requires accessible video metadata and checks query relevance, duration and the selected caption language. Files and parsed caption records are limited to 2 MiB. The supplied transcript becomes the caption source for that video and language, including when refreshing learning; it is replaced by a later import. Existing learning requests detect changes to their selected evidence and create a new authoring task while retaining historical lessons. Repeating an unchanged import reuses the existing task or ready result. Imported captions still pass normal citation and result validation.
+
 ## Native authoring and operation cards
 
 The engine stores source evidence with a pending state and returns a `dispatch-agent` action. Its persistent task contains the query, source metadata, up to 160 cues and 24,000 characters from relevant windows and their neighbors, authoring instructions, and an `OperationResult` schema. The host dispatches an `operation-author` subagent with the supplied persona and task path. The worker reads these files directly and organizes up to eight grounded steps.

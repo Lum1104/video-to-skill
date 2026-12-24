@@ -82,7 +82,8 @@ PLATFORMS = {
 
 CAPTION_TARGET = 3
 RATE_LIMIT_MESSAGE = (
-    "YouTube is rate limiting this connection (HTTP 429). Stop searching and try again later."
+    "YouTube is rate limiting this connection (HTTP 429). Stop searching and try again later, "
+    "or import the transcript from your browser with import-captions."
 )
 
 P = ParamSpec("P")
@@ -371,6 +372,64 @@ def parse_vtt(content: str, duration: float) -> list[Cue]:
     return result
 
 
+TIMESTAMP_LINE = re.compile(r"^\s*(?:(\d{1,2}):)?(\d{1,2}):([0-5]\d)(?:\s+(.*))?$")
+
+SPOKEN_TIME = re.compile(
+    r"^\d+ (?:hours?|minutes?|seconds?|Stunden?|Minuten?|Sekunden?)"
+    r"(?:, \d+ (?:minutes?|seconds?|Minuten?|Sekunden?))*$"
+)
+
+
+def parse_transcript(content: str, duration: float) -> list[Cue]:
+    """Parse WebVTT, or a transcript copied from the video page ("1:05 text" lines)."""
+    if len(content.encode("utf-8")) > 2 * 1024 * 1024:
+        raise ProcessingError("Caption file exceeds 2 MiB")
+    if content.lstrip("\ufeff").startswith("WEBVTT"):
+        return parse_vtt(content.lstrip("\ufeff"), duration)
+    clean_text(content)
+    segments: list[tuple[int, list[str]]] = []
+    for line in content.splitlines():
+        match = TIMESTAMP_LINE.match(line)
+        if match:
+            if match[1] is not None and int(match[2]) >= 60:
+                raise ProcessingError("Transcript minutes must be less than 60 after hours")
+            start = int(match[1] or 0) * 3600 + int(match[2]) * 60 + int(match[3])
+            if start >= duration:
+                raise ProcessingError("Caption timestamps exceed video duration")
+            if segments and start <= segments[-1][0]:
+                raise ProcessingError("Transcript timestamps must be strictly increasing")
+            segments.append((start, [match[4]] if match[4] else []))
+        elif segments and line.strip():
+            if not segments[-1][1] and SPOKEN_TIME.fullmatch(line.strip()):
+                label_seconds = sum(
+                    int(amount)
+                    * (
+                        3600
+                        if unit.startswith(("hour", "Stund"))
+                        else 60
+                        if unit.startswith(("minute", "Minut"))
+                        else 1
+                    )
+                    for amount, unit in re.findall(r"(\d+) (\w+)", line)
+                )
+                if label_seconds == segments[-1][0]:
+                    continue
+            segments[-1][1].append(line.strip())
+    spoken = [(start, " ".join(text)) for start, text in segments if text]
+    if not spoken:
+        raise ProcessingError('No timed transcript lines found; expected lines such as "1:05 text"')
+
+    return [
+        Cue(
+            id=f"cue-{index + 1}",
+            start=start,
+            end=spoken[index + 1][0] if index + 1 < len(spoken) else duration,
+            text=" ".join(text.split()),
+        )
+        for index, (start, text) in enumerate(spoken)
+    ]
+
+
 def caption_score(cues: list[Cue], duration: float) -> tuple[float, str]:
     covered = 0.0
     last_end = 0.0
@@ -434,6 +493,9 @@ class TutorialSearch:
         return candidate
 
     def captions(self, tutorial: Tutorial, *, refresh: bool = False) -> list[Cue]:
+        imported = self.imported_captions(tutorial)
+        if imported is not None:
+            return imported
         key = self.store.key(["captions", tutorial.video_id, tutorial.language])
         cached = None if refresh else self.store.read("media", key)
         if cached is not None:
@@ -458,6 +520,38 @@ class TutorialSearch:
         cues = parse_vtt(content.decode("utf-8-sig"), tutorial.duration)
         self.store.write("media", key, [cue.model_dump(mode="json") for cue in cues])
         return cues
+
+    def import_captions(
+        self, query: str, url: str, content: str, *, language: str = "auto"
+    ) -> tuple[Tutorial, list[Cue]]:
+        """Store a transcript read elsewhere, so learning needs no caption download."""
+        tutorial = self.inspect(normalize_query(query), url, language)
+        return tutorial, self.cache_imported_captions(tutorial, content)
+
+    def cache_imported_captions(self, tutorial: Tutorial, content: str) -> list[Cue]:
+        cues = parse_transcript(content, tutorial.duration)
+        key = self.store.key(["captions", tutorial.video_id, tutorial.language])
+        payload = [cue.model_dump(mode="json") for cue in cues]
+        encoded = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        if len(encoded) > 2 * 1024 * 1024:
+            raise ProcessingError("Parsed captions exceed 2 MiB")
+        self.store.write("media", key, payload)
+        origin_key = self.store.key(["caption-origin", tutorial.video_id, tutorial.language])
+        self.store.write("media", origin_key, "browser")
+        return cues
+
+    def imported_captions(self, tutorial: Tutorial) -> list[Cue] | None:
+        origin_key = self.store.key(["caption-origin", tutorial.video_id, tutorial.language])
+        origin = self.store.read("media", origin_key)
+        if origin is None:
+            return None
+        if origin != "browser":
+            raise ProcessingError("Unknown imported caption origin")
+        key = self.store.key(["captions", tutorial.video_id, tutorial.language])
+        payload = self.store.read("media", key)
+        if not payload:
+            raise ProcessingError("Imported captions are missing from the cache")
+        return [Cue.model_validate(item) for item in payload]
 
     def search(
         self, query: str, *, language: str = "auto", limit: int = 3, refresh: bool = False
