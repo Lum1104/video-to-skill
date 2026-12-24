@@ -6,7 +6,8 @@ Resolve the generator's `scripts/video-to-skill` launcher as described in `SKILL
 
 ```bash
 "$V2S_ENGINE" recall "APPLICATION VERSION OPERATION"
-"$V2S_ENGINE" learn "APPLICATION VERSION OPERATION" --json
+"$V2S_ENGINE" search "APPLICATION VERSION OPERATION"
+"$V2S_ENGINE" learn "APPLICATION VERSION OPERATION" --url CHOSEN_URL --json
 ```
 
 Choose the video first (see "Choose the source video" in `SKILL.md`): `"$V2S_ENGINE" search "QUERY"`, then `learn "QUERY" --url URL --json`.

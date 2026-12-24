@@ -15,10 +15,13 @@ description: Use when unfamiliar software, a new tool, a confusing interface, an
 
 1. Identify the application, version, operating system, and exact blocked operation.
 2. Call `recall_skills` first. It returns ready operations; check their applicability.
-3. If more evidence is needed, call `learn_operation` with that precise problem. Unless the user
-   asked you to learn it, or `VIDEO_TO_SKILL_AUTO_LEARN` is `1`, call `search_tutorials`, show the
-   videos with upload date, operating system and warnings, ask first and continue without
-   learning if they do not say yes.
+3. If more evidence is needed, use the user's video URL when supplied. Otherwise call
+   `search_tutorials` and show each candidate's title, channel, upload date, operating system
+   and warnings. Before learning, check whether the user requested or already approved
+   learning for this operation, or `VIDEO_TO_SKILL_AUTO_LEARN` is `1`. Otherwise ask once in
+   the user's language, naming the operation and explaining the extra agent usage. Continue
+   without learning unless they explicitly agree. Then call `learn_operation` with the precise
+   problem and the chosen video's `url`; authorization covers this operation's continuation.
 4. For `actions-required`, use the host's native subagent tool to dispatch every action.
    Use its persona_hint and task_path. Have the worker read task.json, packet.json, and
    result-schema.json, organize the evidence, and write the complete result to result_path.
@@ -44,7 +47,8 @@ When MCP is unavailable, resolve this Skill's directory and use the sibling gene
 ```bash
 V2S_ENGINE="$SKILL_DIR/../video-to-skill/scripts/video-to-skill"
 "$V2S_ENGINE" recall "APPLICATION VERSION OPERATION"
-"$V2S_ENGINE" learn "APPLICATION VERSION OPERATION" --json
+"$V2S_ENGINE" search "APPLICATION VERSION OPERATION"
+"$V2S_ENGINE" learn "APPLICATION VERSION OPERATION" --url CHOSEN_URL --json
 "$V2S_ENGINE" submit-operation LESSON_ID TASK_PATH/output/result.json --cache CACHE
 "$V2S_ENGINE" save READY_LESSON_ID --host codex --cache CACHE
 ```
