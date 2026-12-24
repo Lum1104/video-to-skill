@@ -55,13 +55,13 @@ def register_fast_commands(app: typer.Typer) -> None:
         refresh: bool = False,
     ) -> None:
         """Find relevant tutorials and inspect their actual captions before ranking them."""
-        results, hit = TutorialSearch(FastStore(cache)).search(
-            query, language=language, limit=limit, refresh=refresh
-        )
+        searcher = TutorialSearch(FastStore(cache))
+        results, hit = searcher.search(query, language=language, limit=limit, refresh=refresh)
         typer.echo(
             json.dumps(
                 {
                     "cache_hit": hit,
+                    "warnings": searcher.warnings,
                     "tutorials": [
                         {**item.model_dump(mode="json"), "url": item.url} for item in results
                     ],
@@ -116,6 +116,8 @@ def register_fast_commands(app: typer.Typer) -> None:
         if json_output:
             typer.echo(json.dumps(output, ensure_ascii=False, indent=2))
         else:
+            for warning in learner.search.warnings:
+                typer.echo(f"WARNING: {warning}", err=True)
             typer.echo(markdown(lesson))
             typer.echo(f"Lesson: {lesson.id} | Cache hit: {hit}")
             for key in ("hud", "installation"):

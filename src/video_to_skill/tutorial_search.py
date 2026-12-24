@@ -7,9 +7,10 @@ import shutil
 import sys
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import date, datetime
 from functools import wraps
+from threading import Event
 from typing import Any, ParamSpec, TypeVar
 from urllib.parse import urlsplit
 
@@ -100,6 +101,37 @@ def candidate_result(function: Callable[P, T]) -> Callable[P, T | None]:
             return None
 
     return evaluate
+
+
+def inspect_candidates(
+    entries: list[dict[str, Any]],
+    inspect: Callable[[dict[str, Any]], Tutorial | None],
+) -> list[Tutorial]:
+    stopped = Event()
+
+    def inspect_unless_stopped(entry: dict[str, Any]) -> Tutorial | None:
+        if stopped.is_set():
+            return None
+        return inspect(entry)
+
+    def stop_on_rate_limit(future: Future[Tutorial | None]) -> None:
+        if isinstance(future.exception(), RateLimitedError):
+            stopped.set()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        futures = []
+        for entry in entries:
+            if stopped.is_set():
+                break
+            future = workers.submit(inspect_unless_stopped, entry)
+            future.add_done_callback(stop_on_rate_limit)
+            futures.append(future)
+        candidates = []
+        for future in as_completed(futures):
+            candidate = future.result()
+            if candidate is not None:
+                candidates.append(candidate)
+    return candidates
 
 
 def ytdlp(arguments: list[str], *, timeout: int = 60) -> str:
@@ -373,6 +405,7 @@ class TutorialSearch:
     def __init__(self, store: FastStore):
         self.store = store
         self._tracks: dict[tuple[str, str], str] = {}
+        self.warnings: list[str] = []
 
     def _metadata(self, url: str) -> dict[str, Any]:
         # 字幕检查不要求视频格式可下载; 仍然检查实际字幕内容。
@@ -429,6 +462,7 @@ class TutorialSearch:
     def search(
         self, query: str, *, language: str = "auto", limit: int = 3, refresh: bool = False
     ) -> tuple[list[Tutorial], bool]:
+        self.warnings = []
         query = normalize_query(query)
         if not 1 <= limit <= 5:
             raise ProcessingError("Search limit must be between 1 and 5")
@@ -437,7 +471,8 @@ class TutorialSearch:
         key = self.store.key([query.casefold(), language, limit])
         cached = None if refresh else self.store.read("search", key)
         if cached is not None and self.store.fresh(cached, 7 * 86400):
-            return [Tutorial.model_validate(item) for item in cached["tutorials"]], True
+            tutorials = [Tutorial.model_validate(item) for item in cached["tutorials"]]
+            return tutorials[: min(limit, CAPTION_TARGET)], True
         raw = json.loads(
             ytdlp(
                 [
@@ -474,9 +509,7 @@ class TutorialSearch:
         entries.sort(
             key=lambda entry: len(terms(query) & terms(str(entry.get("title", "")))), reverse=True
         )
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            candidates = [item for item in workers.map(inspect, entries[:8]) if item is not None]
-        candidates.sort(key=lambda item: (-item.score, item.video_id))
+        candidates = inspect_candidates(entries[:8], inspect)
 
         @candidate_result
         def assess(item: Tutorial) -> Tutorial | None:
@@ -488,8 +521,6 @@ class TutorialSearch:
                 update={"score": item.score + score, "reasons": [*item.reasons, reason]}
             )
 
-        # Captions are the requests YouTube throttles first: fetch them one by one, best
-        # candidates first, and stop as soon as enough of them are usable.
         candidates.sort(key=lambda item: (-(item.score + preference(query, item)), item.video_id))
         assessed: list[Tutorial] = []
         limited: RateLimitedError | None = None
@@ -521,7 +552,7 @@ class TutorialSearch:
                 "No relevant captioned tutorial met the quality threshold; refine the software, version, and operation"
             )
         if limited is not None:
-            # A search cut short by the block is not worth remembering.
+            self.warnings.append(str(limited))
             return selected, False
         self.store.write(
             "search",

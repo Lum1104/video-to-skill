@@ -38,11 +38,11 @@ def create_server(store: FastStore, *, skill_root: Path | None = None) -> FastMC
         query: str, language: str = "auto", limit: int = 3, refresh: bool = False
     ) -> dict[str, Any]:
         """Rank relevant videos using captions, chapters, duration, version and operation density."""
-        tutorials, hit = TutorialSearch(store).search(
-            query, language=language, limit=limit, refresh=refresh
-        )
+        searcher = TutorialSearch(store)
+        tutorials, hit = searcher.search(query, language=language, limit=limit, refresh=refresh)
         return {
             "cache_hit": hit,
+            "warnings": searcher.warnings,
             "tutorials": [{**item.model_dump(mode="json"), "url": item.url} for item in tutorials],
         }
 

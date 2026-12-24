@@ -186,6 +186,7 @@ class FastLearner:
                 "lesson_id": lesson.id,
                 "lesson": lesson.model_dump(mode="json"),
                 "cache_hit": cache_hit,
+                "warnings": self.search.warnings,
                 "actions": [],
             }
         task_path = self.store.path("tasks", lesson.id, "")
@@ -246,6 +247,7 @@ class FastLearner:
             "status": "actions-required",
             "lesson_id": lesson.id,
             "cache_hit": cache_hit,
+            "warnings": self.search.warnings,
             "actions": [action.model_dump(mode="json")],
             "instructions": (
                 "Use the host's native subagent tool to dispatch the operation-author. "
