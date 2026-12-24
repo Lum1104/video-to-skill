@@ -48,7 +48,7 @@ from video_to_skill.installation import (
     host_skill_root,
     install_generated_skill,
 )
-from video_to_skill.models import AnalysisDepthContract
+from video_to_skill.models import AnalysisDepthContract, ObservationProducer
 from video_to_skill.orchestration import (
     ArtifactDraftSpec,
     CriticReport,
@@ -232,6 +232,15 @@ def _fresh_canonical_target_snapshot(
                 fresh_path.unlink(missing_ok=True)
 
 
+def _same_producer(
+    stored: dict[str, Any],
+    reparsed: ObservationProducer,
+) -> bool:
+    excluded_fields = set() if "created_at" in reparsed.model_fields_set else {"created_at"}
+    stored_fields = {key: value for key, value in stored.items() if key not in excluded_fields}
+    return stored_fields == reparsed.model_dump(mode="json", exclude=excluded_fields)
+
+
 def _quality_gate(
     workspace: Workspace,
     projection: WorkspaceBlueprintProjection,
@@ -267,7 +276,10 @@ def _quality_gate(
     except (OSError, UnicodeDecodeError, PydanticValidationError) as exc:
         raise ProcessingError(f"Accepted raw ReviewResult is invalid: {exc}") from exc
     stored_reviewer = workspace.work_result_producer(review_task.id)
-    if stored_reviewer != accepted_result.producer.model_dump(mode="json"):
+    if stored_reviewer is None or not _same_producer(
+        stored_reviewer,
+        accepted_result.producer,
+    ):
         raise ProcessingError("Accepted ReviewResult producer differs from stored provenance")
     if (
         review_task.execution_context_id is None
