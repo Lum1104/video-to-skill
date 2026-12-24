@@ -9,7 +9,7 @@ description: "Learn unfamiliar software operations from video tutorials, or turn
 
 ## Confirm before self-started learning
 
-This applies only when the user did not ask for this skill in their current request (no `/video-to-skill` or `$video-to-skill`, no explicit wish to learn from a video or to build a Skill):
+This applies only when the user has not requested or already approved learning for this operation in the conversation. Explicit invocation (`/video-to-skill` or `$video-to-skill`) or an explicit request to learn from a video or build a Skill authorizes that workflow, including its continuation across turns.
 
 1. `recall` is local and needs no confirmation. Use a ready operation if it fits.
 2. `search` is allowed without asking: it starts no worker.
@@ -35,7 +35,7 @@ $video-to-skill <URL>     # Codex
 ```
 
 - **Default scope**: Process every accessible playlist or course item by default, preserve playlist order, resume cached work after interruption, and keep the private evidence workspace separate from the portable Skill(s). Continue through isolated source failures when useful material remains and report any coverage gaps.
-- **Ask only at real boundaries**: Ask only when credentials are needed, local/private media would leave the machine, a billed dependency is required, scope is unexpectedly large, a long/multi-topic video decomposes into multiple Skills for selection (`skill-pack-selection`), the user must pick between materially different curricula, or an installation name conflicts with different content. Never ask the user to run internal commands, tune frame settings, copy task payloads, or invoke a second tutor Skill. Never request an account password.
+- **Ask only at real boundaries**: Ask before self-started learning as described above, when credentials are needed, local/private media would leave the machine, a billed dependency is required, the requested scope would change, a video decomposes into multiple Skills for selection (`skill-pack-selection`), the user must pick between materially different curricula, or an installation name conflicts with different content. Never ask the user to run internal commands, tune frame settings, copy task payloads, or invoke a second tutor Skill. Never request an account password.
 - **Output language**: Infer one canonical artifact language from the user's request/conversation language (or honor an explicit language). Keep this separate from source caption/ASR `--language`.
 - **Analysis depth**: Use `--analysis-depth auto` by default (selects `standard` or `deep` from duration, item count, chapters, captions, and visual signals). Use `archival` only when the user explicitly accepts its higher private storage boundary.
 - **No silent overwrites**: Never overwrite an existing different Skill or discard human edits. Update/fold-in into an existing Skill requires explicit `--force` or a new Skill name.
