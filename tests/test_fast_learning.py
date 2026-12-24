@@ -19,7 +19,7 @@ from typer.testing import CliRunner
 
 from video_to_skill.cli import app
 from video_to_skill.errors import ProcessingError, RateLimitedError
-from video_to_skill.fast_helper import install_helper_skill
+from video_to_skill.fast_helper import install_helper_skill, uninstall_helper_skill
 from video_to_skill.fast_learn import FastLearner, select_evidence
 from video_to_skill.fast_models import (
     Claim,
@@ -818,6 +818,13 @@ def test_helper_installs_executable_runtime(store: FastStore, tmp_path: Path) ->
     assert "unfamiliar software" in frontmatter.load(path / "SKILL.md")["description"]
     assert (root / "video-to-skill" / "scripts" / "video-to-skill").is_file()
     assert install_helper_skill(store, root) == (path, "unchanged")
+
+    assert uninstall_helper_skill(root) == (path, "removed")
+    assert uninstall_helper_skill(root) == (path, "absent")
+    path, _ = install_helper_skill(store, root)
+    (path / "SKILL.md").write_text("edited by the user", encoding="utf-8")
+    assert uninstall_helper_skill(root) == (path, "skipped")
+    assert (path / "SKILL.md").is_file()
 
 
 def test_real_mcp_stdio_search_recall_learn_save_and_errors(

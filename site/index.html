@@ -52,11 +52,12 @@
         <div class="feature-text">
           <p class="eyebrow" data-i18n="feature.eyebrow">Open source · MIT</p>
           <h2 data-i18n="feature.title">One command to install. One link to start.</h2>
-          <p class="serif" data-i18n="feature.body">Install it as a Skill, open a new session, and pass a video. The Skill manages its own private Python runtime, so there is no virtualenv to create and no pip to run.</p>
+          <p class="serif" data-i18n="feature.body">Install the package, let it set up the Skill for the agents on your machine, then open a new session and pass a video. The Skill runs the same package you installed, so upgrading is one pip command.</p>
 
           <div class="code">
             <div class="code-label" data-i18n="feature.step1">Install</div>
-            <pre><code id="install-cmd">npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent claude-code --agent codex --yes</code></pre>
+            <pre><code id="install-cmd">pip install video-to-skill
+video-to-skill install</code></pre>
             <button class="copy" type="button" data-copy="install-cmd" data-i18n="copy">Copy</button>
           </div>
           <div class="code">

@@ -9,21 +9,31 @@ import shlex
 import shutil
 import sys
 import tempfile
+import time
 from enum import StrEnum
 from importlib.resources import files
 from pathlib import Path
 from typing import Final
 
+from platformdirs import user_cache_path
+
 from video_to_skill import __version__
-from video_to_skill.errors import ProcessingError
+from video_to_skill.errors import ProcessingError, VideoToSkillError
 from video_to_skill.utils import atomic_write_text, hash_file
 
 _SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _GENERATOR_NAME: Final = "video-to-skill"
 _GENERATOR_POSIX_LAUNCHER: Final = Path("scripts/video-to-skill")
 _GENERATOR_WINDOWS_LAUNCHER: Final = Path("scripts/video-to-skill.cmd")
-_GENERATOR_ENGINE: Final = Path("scripts/engine.py")
 _GENERATOR_RUNTIME: Final = Path("runtime.json")
+_GENERATOR_RUNTIME_SCHEMA: Final = 2
+# Files written by earlier bundle layouts; removed on update and uninstall.
+_GENERATOR_RETIRED_FILES: Final = (Path("scripts/engine.py"),)
+SKILL_DIRECTORY_ENV: Final = "VIDEO_TO_SKILL_SKILL_DIR"
+_REINSTALL_HINT: Final = (
+    "video-to-skill: its Python environment is missing. "
+    "Reinstall: run pip install video-to-skill, then video-to-skill install"
+)
 
 
 class SkillHost(StrEnum):
@@ -48,6 +58,25 @@ _USER_SKILL_DIRS: Final[dict[SkillHost, str]] = {
     SkillHost.COPILOT: ".copilot/skills",
     SkillHost.CURSOR: ".cursor/skills",
 }
+
+
+_HOME_MARKERS: Final[dict[SkillHost, tuple[str, ...]]] = {
+    SkillHost.CLAUDE: (".claude",),
+    SkillHost.CODEX: (".codex", ".agents"),
+    SkillHost.COPILOT: (".copilot",),
+    SkillHost.CURSOR: (".cursor",),
+}
+
+
+def detect_hosts(user_home: Path | None = None) -> list[SkillHost]:
+    """Return the hosts whose user configuration directory exists on this machine."""
+
+    base = (user_home or Path.home()).expanduser()
+    return [
+        host
+        for host in SkillHost
+        if any((base / marker).is_dir() for marker in _HOME_MARKERS[host])
+    ]
 
 
 def host_invocation_prefix(host: SkillHost) -> str:
@@ -175,9 +204,6 @@ def bundled_skill_text() -> str:
     packaged = files("video_to_skill").joinpath("bundled", "SKILL.md")
     if packaged.is_file():
         return packaged.read_text(encoding="utf-8")
-    repository_copy = Path(__file__).resolve().parents[2] / "SKILL.md"
-    if repository_copy.is_file():
-        return repository_copy.read_text(encoding="utf-8")
     raise ProcessingError("The bundled video-to-skill SKILL.md could not be located")
 
 
@@ -190,26 +216,7 @@ def bundled_reference_files() -> dict[Path, str]:
         for entry in sorted(packaged_dir.iterdir(), key=lambda item: item.name):
             if entry.is_file() and entry.name.endswith(".md"):
                 result[Path("references") / entry.name] = entry.read_text(encoding="utf-8")
-        if result:
-            return result
-    repo_dir = Path(__file__).resolve().parents[2] / "references"
-    if repo_dir.is_dir():
-        for path in sorted(repo_dir.glob("*.md")):
-            if path.is_file():
-                result[Path("references") / path.name] = path.read_text(encoding="utf-8")
     return result
-
-
-def bundled_engine_text() -> str:
-    """Return the portable Python entry asset shipped with the generator bundle."""
-
-    packaged = files("video_to_skill").joinpath("bundled", "engine.py")
-    if packaged.is_file():
-        return packaged.read_text(encoding="utf-8")
-    repository_copy = Path(__file__).resolve().parents[2] / "scripts" / "video_to_skill.py"
-    if repository_copy.is_file():
-        return repository_copy.read_text(encoding="utf-8")
-    raise ProcessingError("The bundled video-to-skill engine entry could not be located")
 
 
 def _bound_python_executable() -> Path:
@@ -226,8 +233,14 @@ def _posix_launcher(python_executable: Path) -> str:
         "#!/bin/sh\n"
         "set -eu\n\n"
         'script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)\n'
-        f"exec {shlex.quote(str(python_executable))} "
-        '"$script_dir/engine.py" "$@"\n'
+        f"python_executable={shlex.quote(str(python_executable))}\n"
+        'if [ ! -x "$python_executable" ]; then\n'
+        f"  echo {shlex.quote(_REINSTALL_HINT)} >&2\n"
+        "  exit 127\n"
+        "fi\n"
+        f'{SKILL_DIRECTORY_ENV}=$(dirname "$script_dir")\n'
+        f"export {SKILL_DIRECTORY_ENV}\n"
+        'exec "$python_executable" -P -m video_to_skill "$@"\n'
     )
 
 
@@ -236,15 +249,25 @@ def _windows_launcher(python_executable: Path) -> str:
     if '"' in executable:
         raise ProcessingError("Generator Python path cannot contain a double quote")
     executable = executable.replace("%", "%%")
-    return f'@echo off\nsetlocal\n"{executable}" "%~dp0engine.py" %*\n'
+    return (
+        "@echo off\n"
+        "setlocal\n"
+        f'set "V2S_PYTHON={executable}"\n'
+        'if not exist "%V2S_PYTHON%" goto missing\n'
+        f'set "{SKILL_DIRECTORY_ENV}=%~dp0.."\n'
+        '"%V2S_PYTHON%" -P -m video_to_skill %*\n'
+        "exit /b %errorlevel%\n"
+        ":missing\n"
+        f"echo {_REINSTALL_HINT} 1>&2\n"
+        "exit /b 127\n"
+    )
 
 
 def _generator_bundle_files() -> dict[Path, str]:
     python_executable = _bound_python_executable()
     runtime = {
-        "schema_version": 1,
+        "schema_version": _GENERATOR_RUNTIME_SCHEMA,
         "engine": "video_to_skill",
-        "engine_entry": _GENERATOR_ENGINE.as_posix(),
         "engine_version": __version__,
         "python_executable": str(python_executable),
         "launchers": {
@@ -255,7 +278,6 @@ def _generator_bundle_files() -> dict[Path, str]:
     return {
         Path("SKILL.md"): bundled_skill_text(),
         **bundled_reference_files(),
-        _GENERATOR_ENGINE: bundled_engine_text(),
         _GENERATOR_POSIX_LAUNCHER: _posix_launcher(python_executable),
         _GENERATOR_WINDOWS_LAUNCHER: _windows_launcher(python_executable),
         _GENERATOR_RUNTIME: json.dumps(
@@ -268,12 +290,46 @@ def _generator_bundle_files() -> dict[Path, str]:
     }
 
 
+def _read_generator_record(directory: Path) -> dict[str, object] | None:
+    """Return runtime.json when the directory is a bundle this engine manages."""
+
+    record_path = directory / _GENERATOR_RUNTIME
+    if directory.is_symlink() or record_path.is_symlink() or not record_path.is_file():
+        return None
+    try:
+        payload = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict) or payload.get("engine") != "video_to_skill":
+        return None
+    return payload
+
+
+def _stale_managed_files(root: Path, contents: dict[Path, str]) -> list[Path]:
+    stale = [root / relative for relative in _GENERATOR_RETIRED_FILES]
+    references = root / "references"
+    if references.is_dir() and not references.is_symlink():
+        stale.extend(
+            path for path in references.glob("*.md") if path.relative_to(root) not in contents
+        )
+    return [path for path in stale if path.is_file() and not path.is_symlink()]
+
+
 def _write_generator_bundle(root: Path, contents: dict[Path, str]) -> None:
     for relative, content in contents.items():
         target = root / relative
+        # A running Windows launcher must not be replaced; unchanged files are left alone.
+        if target.is_file() and not target.is_symlink():
+            try:
+                if target.read_text(encoding="utf-8") == content:
+                    continue
+            except (OSError, UnicodeError):
+                pass
         atomic_write_text(target, content)
         if relative == _GENERATOR_POSIX_LAUNCHER:
             target.chmod(0o755)
+    for path in _stale_managed_files(root, contents):
+        path.unlink()
 
 
 def _generator_bundle_matches(root: Path, contents: dict[Path, str]) -> bool:
@@ -286,12 +342,37 @@ def _generator_bundle_matches(root: Path, contents: dict[Path, str]) -> bool:
                 return False
         except OSError:
             return False
+    if _stale_managed_files(root, contents):
+        return False
     posix_launcher = root / _GENERATOR_POSIX_LAUNCHER
     return os.name == "nt" or os.access(posix_launcher, os.X_OK)
 
 
+def legacy_backup_root() -> Path:
+    """Directory that receives source-form generator copies replaced by `install --force`."""
+
+    return user_cache_path("video-to-skill") / "legacy-skills"
+
+
+def _is_legacy_source_checkout(directory: Path) -> bool:
+    return (directory / "pyproject.toml").is_file() and (
+        directory / "src" / "video_to_skill"
+    ).is_dir()
+
+
+def _retire_legacy_checkout(directory: Path) -> None:
+    backups = legacy_backup_root()
+    backups.mkdir(parents=True, exist_ok=True)
+    destination = backups / f"{_GENERATOR_NAME}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    shutil.move(str(directory), str(destination))
+
+
 def install_generator_skill(skill_root: Path, *, overwrite: bool = False) -> tuple[Path, str]:
-    """Install an invocation-complete generator bundle without clobbering conflicts."""
+    """Install the generator bundle bound to this Python without clobbering conflicts.
+
+    Returns the installed SKILL.md and one of `installed`, `unchanged`, `updated`, or
+    `migrated` (a source-form copy or link from an earlier release was replaced).
+    """
 
     root = skill_root.expanduser().resolve()
     try:
@@ -301,11 +382,31 @@ def install_generator_skill(skill_root: Path, *, overwrite: bool = False) -> tup
     target_directory = root / _GENERATOR_NAME
     skill_path = target_directory / "SKILL.md"
     contents = _generator_bundle_files()
+    migrated = False
 
-    if target_directory.is_symlink():
+    try:
+        if target_directory.is_symlink():
+            if not overwrite:
+                raise ProcessingError(
+                    f"{target_directory} is a symbolic link left by another installer. "
+                    "Re-run with --force to remove the link and install the packaged Skill."
+                )
+            target_directory.unlink()
+            migrated = True
+        elif target_directory.is_dir() and _is_legacy_source_checkout(target_directory):
+            if not overwrite:
+                raise ProcessingError(
+                    f"{target_directory} is a source-form copy from an earlier release. "
+                    f"Re-run with --force to replace it; the copy is moved to "
+                    f"{legacy_backup_root()}."
+                )
+            _retire_legacy_checkout(target_directory)
+            migrated = True
+    except OSError as exc:
         raise ProcessingError(
-            f"Refusing to replace symbolic-link generator target: {target_directory}"
-        )
+            f"Could not replace the earlier installation at {target_directory}: {exc}"
+        ) from exc
+
     if target_directory.exists():
         if not target_directory.is_dir():
             raise ProcessingError(
@@ -339,4 +440,51 @@ def install_generator_skill(skill_root: Path, *, overwrite: bool = False) -> tup
         ) from exc
     finally:
         shutil.rmtree(staging_root, ignore_errors=True)
-    return skill_path, "installed"
+    return skill_path, ("migrated" if migrated else "installed")
+
+
+def refresh_generator_skill(directory: Path) -> bool:
+    """Rewrite an installed bundle whose recorded engine version differs from this one.
+
+    Only bundles this engine manages are touched, and only after an upgrade or downgrade:
+    a bundle recorded for the current version is left alone even if its files were edited.
+    """
+
+    try:
+        target = directory.expanduser().resolve()
+        if target.name != _GENERATOR_NAME:
+            return False
+        record = _read_generator_record(target)
+        if record is None or record.get("engine_version") == __version__:
+            return False
+        _write_generator_bundle(target, _generator_bundle_files())
+    except (OSError, VideoToSkillError):
+        return False
+    return True
+
+
+def uninstall_generator_skill(skill_root: Path) -> tuple[Path, str]:
+    """Remove the managed generator bundle files beneath a Skill root.
+
+    Returns the bundle directory and `absent`, `skipped` (not managed by this engine),
+    `removed`, or `partial` (managed files removed, other files kept).
+    """
+
+    target = skill_root.expanduser().resolve() / _GENERATOR_NAME
+    if not target.exists() and not target.is_symlink():
+        return target, "absent"
+    if _read_generator_record(target) is None:
+        return target, "skipped"
+    managed = [
+        target / relative for relative in (*_generator_bundle_files(), *_GENERATOR_RETIRED_FILES)
+    ]
+    try:
+        for path in managed:
+            if path.is_file() and not path.is_symlink():
+                path.unlink()
+        for directory in (target / "scripts", target / "references", target):
+            if directory.is_dir() and not directory.is_symlink() and not any(directory.iterdir()):
+                directory.rmdir()
+    except OSError as exc:
+        raise ProcessingError(f"Could not remove generator bundle at {target}: {exc}") from exc
+    return target, ("partial" if target.exists() else "removed")

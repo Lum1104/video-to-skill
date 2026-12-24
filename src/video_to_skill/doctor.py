@@ -54,7 +54,7 @@ def run_diagnostics(settings: Settings) -> list[Diagnostic]:
                 (
                     f"module '{module}' available"
                     if available
-                    else f"install `video-to-skill[{extra}]`"
+                    else f"run `video-to-skill ensure-capability {extra}`"
                 ),
             )
         )

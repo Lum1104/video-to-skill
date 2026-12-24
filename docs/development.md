@@ -1,16 +1,15 @@
 # Developer guide
 
-This document covers installation, the internal CLI, provider configuration, testing, and evaluation. These commands are implementation and maintenance tools; the root `SKILL.md` owns the host-agent workflow.
+This document covers installation, the internal CLI, provider configuration, testing, and evaluation. These commands are implementation and maintenance tools; the packaged `SKILL.md` (`src/video_to_skill/bundled/SKILL.md`) owns the host-agent workflow.
 
 ## Runtime requirements
 
 - Python 3.11–3.13; Python 3.12 is recommended for broad ML wheel support.
 - FFmpeg and ffprobe.
-- Network and working TLS certificate access to PyPI for first-use bootstrap and optional capability installation.
-- Node.js and `npx` only when validating the Agent Skills installer path.
+- Network and working TLS certificate access to PyPI for installation and optional capabilities.
 - Optional local ASR, OCR, alignment, diarization, and hosted vision dependencies. The Python package installs yt-dlp as a base dependency.
 
-The Windows launcher waits for its private runtime and propagates its output and exit status. CI runs the complete test suite on Linux and Windows with Python 3.11, 3.12, and 3.13.
+The Windows launcher waits for the engine and propagates its output and exit status. CI runs the complete test suite on Linux and Windows with Python 3.11, 3.12, and 3.13.
 
 Remote caption acquisition selects one track. An explicit `--language` selects a matching language. If captions exist but the requested language is unavailable, acquisition stops with an error listing the available languages. Sources without captions retain the media/ASR path. Automatic selection prefers a suitable manually authored track or the original automatic-caption track. Duplicate translated tracks are not downloaded alongside the selected track. Failures downloading the selected track remain visible.
 
@@ -22,120 +21,65 @@ brew install ffmpeg
 
 ## Set up a development environment
 
-Using `uv`:
+Development uses [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync --extra dev
 ```
 
-Using a virtual environment and pip:
+Add local transcription and OCR when developing those stages, and WhisperX alignment with optional speaker diarization:
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-```
-
-Add local transcription and OCR when developing those stages:
-
-```bash
-pip install -e ".[asr,ocr]"
-```
-
-Add WhisperX alignment and optional speaker diarization with:
-
-```bash
-pip install -e ".[diarization]"
+uv sync --extra dev --extra asr --extra ocr
+uv sync --extra dev --extra diarization
 ```
 
 Check the runtime before processing live sources:
 
 ```bash
-video-to-skill doctor
+uv run video-to-skill doctor
 ```
 
-When using a `uv` checkout without an installed executable, replace `video-to-skill` in the examples below with `uv run video-to-skill`.
+The examples below write `video-to-skill`; in a checkout, run them as `uv run video-to-skill`.
 
-## Validate installation from a local checkout
+## Distribution and installation
 
-Validate the source-form installation from the current checkout without changing a user-level Skill:
+Users install the package from PyPI with pip and run `video-to-skill install`. There is one engine: the Skill runs the package in the environment it was installed into.
 
-```bash
-V2S_CHECKOUT="$(pwd)"
-V2S_TEST_PROJECT="$(mktemp -d)"
-V2S_TEST_RUNTIME="$(mktemp -d)"
-(
-  cd "$V2S_TEST_PROJECT"
-  npx --yes skills add "$V2S_CHECKOUT" \
-    --skill video-to-skill \
-    --agent claude-code \
-    --agent codex \
-    --copy \
-    --yes
-)
-VIDEO_TO_SKILL_RUNTIME_ROOT="$V2S_TEST_RUNTIME" \
-  "$V2S_TEST_PROJECT/.agents/skills/video-to-skill/scripts/video-to-skill" --version
-```
-
-This copies the standalone Skill into the temporary project's `.claude/skills` and `.agents/skills` roots, then exercises its actual first-use launcher. The first run needs PyPI network access and can take longer while it prepares the isolated runtime. Run the final launcher command a second time to verify reuse. The `V2S_TEST_PROJECT` and `V2S_TEST_RUNTIME` variables identify the temporary artifacts for inspection or later cleanup.
-
-Validate the published repository from another clean temporary project:
-
-```bash
-npx --yes skills add Lum1104/video-to-skill \
-  --skill video-to-skill \
-  --agent claude-code \
-  --agent codex \
-  --copy \
-  --yes
-```
-
-Treat the local and remote checks as separate surfaces: the local command validates the working tree, while the remote command validates what GitHub currently serves.
-
-## Source-form private runtime
-
-The repository root is an installable standalone Skill because it contains `SKILL.md`, `pyproject.toml`, `src/`, and the cross-platform launchers under `scripts/`. A standard Agent Skills installer copies the complete source tree rather than only the instructions.
-
-On first invocation, the source launcher builds a fingerprint from the Python major/minor version, resolved source root, `pyproject.toml`, bootstrap engine, POSIX and Windows launchers, and `.py` or `py.typed` files under `src/`. Under a bounded inter-process lock, it creates `video-to-skill/runtimes/<fingerprint>/` in the platform user-data directory, installs the local source plus base third-party dependencies, verifies the engine with a bounded import probe, and writes `runtime.json`. Matching healthy runtimes are reused. A changed fingerprint creates a new runtime; a damaged runtime is removed and rebuilt at most once for the invocation.
-
-The source tree remains the installed engine, while its third-party dependencies are fetched from PyPI. This is why first-use setup requires network access even though `video-to-skill` itself comes from the local or GitHub checkout.
-
-After inspection selects an evidence route, the agent can enable a missing private-runtime capability without exposing package management to the user:
-
-```bash
-scripts/video-to-skill ensure-capability asr
-scripts/video-to-skill ensure-capability ocr
-scripts/video-to-skill ensure-capability diarization
-```
-
-Each command installs the matching editable extra from the same source tree, validates it with a bounded import probe, and becomes an idempotent no-op when healthy. ASR is appropriate when captions are unavailable or inadequate, OCR when local text extraction is material, and diarization only when speaker separation is explicitly required. Extra wheels and later model downloads can be large, so do not install all capabilities eagerly.
-
-The open `skills` installer preserves the standalone `/video-to-skill` and `$video-to-skill` names across Claude Code and Codex. Claude Code namespaces plugin Skills, so a marketplace plugin would change the public invocation contract.
-
-## Install a compact package bundle
-
-The Python package also ships the generator instructions and portable engine entry as wheel resources. Maintainers can install an invocation-complete bundle into an Agent Skills root with:
-
-```bash
-video-to-skill install-skill ~/.claude/skills
-video-to-skill install-skill ~/.agents/skills
-```
-
-The installed bundle has this shape:
+`SKILL.md` and its on-demand `references/` live in `src/video_to_skill/bundled/` and ship as package data. `video-to-skill install` detects hosts from their user configuration directories (`~/.claude`, `~/.codex` or `~/.agents`, `~/.copilot`, `~/.cursor`) and writes this bundle into each host's Skill root:
 
 ```text
 video-to-skill/
 ├── SKILL.md
+├── references/
 ├── runtime.json
 └── scripts/
-    ├── engine.py
     ├── video-to-skill
     └── video-to-skill.cmd
 ```
 
-The POSIX and Windows launchers are generated during installation and bind to the exact Python or virtual-environment executable running the installer. `engine.py` supports both an installed package and a source checkout. `runtime.json` records the engine version, entry asset, interpreter, and launcher paths for diagnostics. The generator Skill resolves this bundle relative to its own `SKILL.md`; it does not ask the end user to activate an environment, find an executable on `PATH`, or run a pipeline command.
+The POSIX and Windows launchers are generated during installation and bind to the exact Python executable running the installer. They export the bundle directory as `VIDEO_TO_SKILL_SKILL_DIR` and start `python -P -m video_to_skill`; `-P` keeps the working directory off `sys.path`. `runtime.json` records the engine version, interpreter, and launcher paths. The generator Skill resolves the launcher relative to its own `SKILL.md`; it does not ask the end user to activate an environment or find an executable on `PATH`.
 
-The first install stages the complete directory before placing it in the selected Skill root. Repeating an identical install is idempotent. Different instructions, missing or modified runtime assets, non-executable POSIX launchers, symbolic links, and other conflicting bundle state are not overwritten by default. `--force` updates the managed files while retaining unrelated regular files, but still refuses a bundle tree containing symbolic links.
+When a launcher starts an engine whose version differs from the one recorded in `runtime.json`, the engine rewrites the managed bundle files and asks the agent to re-read `SKILL.md`. This is how `pip install -U video-to-skill` reaches an installed Skill. A bundle recorded for the running version is left alone.
+
+The first install stages the complete directory before placing it in the selected Skill root. Repeating an identical install is idempotent. Different instructions, modified runtime assets, and non-executable POSIX launchers are not overwritten by default. `--force` updates the managed files while retaining unrelated regular files, but still refuses a bundle tree containing symbolic links. A source-form checkout or a symbolic link left by an earlier release is replaced only with `--force`; the checkout is moved to `legacy-skills/` in the user cache directory. `video-to-skill uninstall` removes managed files only.
+
+`video-to-skill ensure-capability asr|ocr|diarization` adds an extra to the running environment with `python -m pip`. A PyPI installation pins the running version; an installation from a directory, archive, or repository reuses the origin pip recorded in `direct_url.json`, so the command also works in an editable checkout. Installation is serialized per environment and verified with a bounded import probe. ASR is appropriate when captions are unavailable or inadequate, OCR when local text extraction is material, and diarization only when speaker separation is explicitly required.
+
+### Validate a built package
+
+Build the wheel and exercise it in a clean environment without touching your own Skills:
+
+```bash
+uv build
+V2S_TEST="$(mktemp -d)"
+python3 -m venv "$V2S_TEST/venv"
+"$V2S_TEST/venv/bin/pip" install dist/video_to_skill-*.whl
+HOME="$V2S_TEST/home" "$V2S_TEST/venv/bin/video-to-skill" install --platform claude
+"$V2S_TEST/home/.claude/skills/video-to-skill/scripts/video-to-skill" --version
+```
+
+The standalone `/video-to-skill` and `$video-to-skill` names are part of the public contract. Claude Code namespaces plugin Skills, so a marketplace plugin would change the invocation.
 
 Claude Code discovers user Skills under `~/.claude/skills` and project Skills under `.claude/skills`. Codex discovers user Skills under `~/.agents/skills` and project Skills under `.agents/skills`.
 

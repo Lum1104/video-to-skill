@@ -1,16 +1,30 @@
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling>=1.25", "hatch-fancy-pypi-readme>=24.1"]
 build-backend = "hatchling.build"
 
 [project]
 name = "video-to-skill"
-version = "0.1.0"
+version = "0.2.0"
 description = "Compile courses and tutorial videos into grounded, portable Agent Skills."
-readme = "README.md"
+dynamic = ["readme"]
 requires-python = ">=3.11,<3.14"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "video-to-skill contributors" }]
+keywords = ["agent-skills", "claude-code", "codex", "mcp", "video", "course", "transcript"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Education",
+  "Topic :: Multimedia :: Video",
+  "Topic :: Software Development",
+]
 dependencies = [
   "httpx>=0.27,<1",
   "mcp>=1.26,<2",
@@ -27,7 +41,10 @@ dependencies = [
 ]
 
 [project.urls]
+Homepage = "https://lum.is-a.dev/video-to-skill/"
+Documentation = "https://github.com/Lum1104/video-to-skill/tree/main/docs"
 Repository = "https://github.com/Lum1104/video-to-skill"
+Issues = "https://github.com/Lum1104/video-to-skill/issues"
 
 [project.optional-dependencies]
 promo = ["playwright>=1.50,<2"]
@@ -66,10 +83,23 @@ openai-compatible = "video_to_skill.visual:OpenAICompatibleVisionAnalyzer"
 [tool.hatch.build.targets.wheel]
 packages = ["src/video_to_skill"]
 
-[tool.hatch.build.targets.wheel.force-include]
-"SKILL.md" = "video_to_skill/bundled/SKILL.md"
-"references" = "video_to_skill/bundled/references"
-"scripts/video_to_skill.py" = "video_to_skill/bundled/engine.py"
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/README.md", "/README.zh.md", "/LICENSE", "/pyproject.toml"]
+
+# PyPI does not resolve repository-relative links or images.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(src|srcset)="docs/'
+replacement = '\1="https://raw.githubusercontent.com/Lum1104/video-to-skill/main/docs/'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#)([^)]+)\)'
+replacement = '](https://github.com/Lum1104/video-to-skill/blob/main/\1)'
 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers"

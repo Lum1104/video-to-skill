@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -520,3 +521,57 @@ description: Teach and apply the grounded course.
     assert target.is_dir()
     assert "Codex" not in result.output
     assert "(codex, project)" in result.output
+
+
+def test_install_detects_hosts_and_uninstall_removes_only_its_own_skills(
+    tmp_path: Path, monkeypatch
+) -> None:
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".codex").mkdir()
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    claude = home / ".claude/skills/video-to-skill"
+    codex = home / ".agents/skills/video-to-skill"
+
+    result = runner.invoke(app, ["install"])
+    assert result.exit_code == 0, result.output
+    assert (claude / "scripts/video-to-skill").is_file()
+    assert (codex / "SKILL.md").is_file()
+    assert not (home / ".cursor").exists()
+    assert "/video-to-skill" in result.output
+    assert "$video-to-skill" in result.output
+
+    generated = home / ".claude/skills/course-skill"
+    generated.mkdir()
+    (generated / "SKILL.md").write_text("a generated course", encoding="utf-8")
+
+    result = runner.invoke(app, ["uninstall"])
+    assert result.exit_code == 0, result.output
+    assert not claude.exists()
+    assert not codex.exists()
+    assert (generated / "SKILL.md").is_file()
+
+
+def test_install_without_a_detected_host_asks_for_a_platform(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+
+    result = runner.invoke(app, ["install"])
+    assert result.exit_code == 2
+    assert "--platform" in result.output
+
+    result = runner.invoke(app, ["install", "--platform", "cursor"])
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / ".cursor/skills/video-to-skill/SKILL.md").is_file()
+
+
+def test_engine_finds_programs_installed_beside_its_interpreter(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from video_to_skill import cli
+
+    monkeypatch.setattr(cli.sys, "executable", str(tmp_path / "bin" / "python"))
+    monkeypatch.setenv("PATH", "/usr/bin")
+
+    cli._expose_environment_programs()
+    cli._expose_environment_programs()
+    assert os.environ["PATH"].split(os.pathsep) == [str(tmp_path / "bin"), "/usr/bin"]
