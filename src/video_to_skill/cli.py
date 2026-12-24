@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -37,10 +38,16 @@ from video_to_skill.evidence_bundles import (
 )
 from video_to_skill.fast_cli import register_fast_commands
 from video_to_skill.installation import (
+    SKILL_DIRECTORY_ENV,
     SkillHost,
+    detect_hosts,
+    host_invocation_prefix,
     host_skill_root,
     install_generated_skill,
     install_generator_skill,
+    legacy_backup_root,
+    refresh_generator_skill,
+    uninstall_generator_skill,
 )
 from video_to_skill.investigation import (
     MAX_CONTACT_SHEET_EVENTS,
@@ -1145,26 +1152,144 @@ def evaluate(
         raise typer.Exit(1)
 
 
-@app.command("install-skill")
-def install_skill(
-    skill_root: Annotated[
-        Path,
-        typer.Argument(
-            help=(
-                "Agent Skills root; installs the complete video-to-skill generator "
-                "bundle beneath it."
-            )
+PlatformOption = Annotated[
+    list[SkillHost] | None,
+    typer.Option(
+        "--platform",
+        case_sensitive=False,
+        metavar="HOST",
+        help=(
+            "Agent host: claude, codex, copilot, or cursor. Repeat for several. "
+            "Default: every host detected on this machine."
         ),
-    ],
+    ),
+]
+
+
+def _skill_roots(
+    platforms: list[SkillHost] | None, *, project: bool, detect: bool
+) -> dict[Path, list[SkillHost]]:
+    hosts = list(dict.fromkeys(platforms or (detect_hosts() if detect else list(SkillHost))))
+    if not hosts:
+        choices = ", ".join(host.value for host in SkillHost)
+        raise ProcessingError(
+            f"No supported agent host was detected. Choose one with --platform ({choices})."
+        )
+    roots: dict[Path, list[SkillHost]] = {}
+    for host in hosts:
+        roots.setdefault(host_skill_root(host, project=project), []).append(host)
+    return roots
+
+
+@app.command("install")
+def install(
+    platform: PlatformOption = None,
+    project: Annotated[
+        bool,
+        typer.Option(
+            "--project",
+            help="Install into the current project instead of the user Skill directory.",
+        ),
+    ] = False,
     force: Annotated[
         bool,
         typer.Option(
             "--force",
-            help="Update the managed files in an existing video-to-skill generator bundle.",
+            help="Update an existing video-to-skill Skill or replace one left by an earlier release.",
         ),
     ] = False,
 ) -> None:
-    """Install the invocation-complete generator bundle into a compatible Agent host."""
+    """Install the video-to-skill Skill for your agent hosts, bound to this Python environment."""
+
+    scope = "project" if project else "user"
+    failed = False
+    try:
+        roots = _skill_roots(platform, project=project, detect=True)
+    except VideoToSkillError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    for root, hosts in roots.items():
+        names = ", ".join(host.value for host in hosts)
+        try:
+            path, status = install_generator_skill(root, overwrite=force)
+        except VideoToSkillError as exc:
+            typer.echo(f"ERROR ({names}): {exc}", err=True)
+            failed = True
+            continue
+        invocations = " or ".join(
+            dict.fromkeys(f"{host_invocation_prefix(host)}video-to-skill" for host in hosts)
+        )
+        typer.echo(f"{status.capitalize()}: {path} ({names}, {scope}) - invoke with {invocations}")
+        if status == "migrated":
+            typer.echo(f"The earlier source-form copy, if any, was moved to {legacy_backup_root()}")
+    if failed:
+        raise typer.Exit(2)
+    typer.echo("Start a new agent session to load the Skill.")
+
+
+@app.command("uninstall")
+def uninstall(
+    platform: PlatformOption = None,
+    project: Annotated[
+        bool,
+        typer.Option("--project", help="Remove from the current project instead of the user."),
+    ] = False,
+) -> None:
+    """Remove the video-to-skill Skill and its learning helper; generated Skills are kept."""
+
+    from video_to_skill.fast_helper import uninstall_helper_skill
+
+    failed = False
+    for root, hosts in _skill_roots(platform, project=project, detect=False).items():
+        names = ", ".join(host.value for host in hosts)
+        try:
+            results = [uninstall_generator_skill(root), uninstall_helper_skill(root)]
+        except VideoToSkillError as exc:
+            typer.echo(f"ERROR ({names}): {exc}", err=True)
+            failed = True
+            continue
+        for path, status in results:
+            if status == "removed":
+                typer.echo(f"Removed: {path} ({names})")
+            elif status == "partial":
+                typer.echo(f"Removed managed files; kept other files in {path} ({names})")
+            elif status == "skipped":
+                typer.echo(f"Skipped: {path} was not installed by this command ({names})")
+    if failed:
+        raise typer.Exit(2)
+
+
+@app.command("ensure-capability")
+def ensure_capability_command(
+    name: Annotated[str, typer.Argument(help="asr, ocr, or diarization.")],
+) -> None:
+    """Install an optional local capability into this Python environment when it is missing."""
+
+    from video_to_skill.capabilities import CAPABILITIES, capability_ready, ensure_capability
+
+    try:
+        if name.casefold() in CAPABILITIES and not capability_ready(name):
+            label = CAPABILITIES[name.casefold()].label
+            typer.echo(f"Installing {label} (first use only)...", err=True)
+        status = ensure_capability(name)
+    except VideoToSkillError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(f"Capability {status}: {name.casefold()}")
+
+
+@app.command("install-skill", hidden=True)
+def install_skill(
+    skill_root: Annotated[
+        Path,
+        typer.Argument(help="Agent Skills root; installs the generator bundle beneath it."),
+    ],
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Update the managed files in an existing bundle."),
+    ] = False,
+) -> None:
+    """Install the generator bundle beneath an explicit Skills root."""
 
     try:
         path, status = install_generator_skill(skill_root, overwrite=force)
@@ -1224,8 +1349,21 @@ def install_generated(
     typer.echo(f"{status.capitalize()}: {path} ({host.value}, {scope})")
 
 
+def _refresh_invoking_skill() -> None:
+    """After an upgrade, bring the Skill whose launcher started this process up to date."""
+
+    directory = os.environ.get(SKILL_DIRECTORY_ENV)
+    if directory and refresh_generator_skill(Path(directory)):
+        typer.echo(
+            f"video-to-skill: updated the installed Skill to {__version__}. "
+            f"Re-read {Path(directory) / 'SKILL.md'} before continuing.",
+            err=True,
+        )
+
+
 def run() -> None:
     try:
+        _refresh_invoking_skill()
         app()
     except KeyboardInterrupt:
         typer.echo("Interrupted.", err=True)

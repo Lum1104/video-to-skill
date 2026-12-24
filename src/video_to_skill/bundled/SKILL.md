@@ -54,7 +54,15 @@ V2S_ENGINE="$SKILL_DIR/scripts/video-to-skill"   # Windows: scripts\video-to-ski
 "$V2S_ENGINE" --help
 ```
 
-The launcher manages its private Python runtime automatically. Do not activate a virtualenv, run pip/uv, or use `eval`. If bootstrap reports a missing Python, network failure, or broken runtime, report that exact condition and stop.
+The launcher runs the engine in the Python environment where `video-to-skill` was installed with pip. Do not activate a virtualenv or use `eval`. If it reports that its Python environment is missing, tell the user to run `pip install video-to-skill` and then `video-to-skill install`, and stop. If it reports that the installed Skill was updated, re-read this file before continuing.
+
+Run inspection first, and enable an optional local capability only when the selected evidence route needs it: `asr` when an accessible source lacks adequate captions, `ocr` when local text extraction is material to the visual investigation, and `diarization` only when speaker separation is explicitly needed.
+
+```bash
+"$V2S_ENGINE" ensure-capability asr   # or ocr, diarization
+```
+
+The command installs the capability into the engine's own environment, verifies it, and does nothing when it is already present. It can download large packages, and speech recognition can later download a model. If it fails, report its message, which includes the command the user can run instead, and stop.
 
 Choose a durable workspace outside the generated output and installed Skill. Use the current host automatically when known.
 

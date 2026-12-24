@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import shutil
 import tempfile
 from pathlib import Path
 
+from video_to_skill.errors import ProcessingError
 from video_to_skill.fast_store import FastStore
 from video_to_skill.installation import install_generated_skill, install_generator_skill
 
@@ -69,3 +71,24 @@ def install_helper_skill(store: FastStore, root: Path) -> tuple[Path, str]:
         source = Path(temporary) / "learn-software-operation"
         store.workspace.write_file_bytes(source / "SKILL.md", HELPER.encode())
         return install_generated_skill(source, root)
+
+
+def uninstall_helper_skill(root: Path) -> tuple[Path, str]:
+    """Remove the helper Skill when it is the unmodified one installed above."""
+
+    target = root.expanduser().resolve() / "learn-software-operation"
+    skill = target / "SKILL.md"
+    if not target.exists() and not target.is_symlink():
+        return target, "absent"
+    try:
+        unmodified = (
+            not target.is_symlink()
+            and [path.name for path in target.iterdir()] == ["SKILL.md"]
+            and skill.read_text(encoding="utf-8") == HELPER
+        )
+        if not unmodified:
+            return target, "skipped"
+        shutil.rmtree(target)
+    except (OSError, UnicodeError) as exc:
+        raise ProcessingError(f"Could not remove helper Skill at {target}: {exc}") from exc
+    return target, "removed"

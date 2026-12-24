@@ -7,13 +7,16 @@ from pathlib import Path
 
 import pytest
 
+from video_to_skill import __version__, installation
 from video_to_skill.errors import ProcessingError
 from video_to_skill.installation import (
     SkillHost,
-    bundled_engine_text,
+    detect_hosts,
     host_skill_root,
     install_generated_skill,
     install_generator_skill,
+    refresh_generator_skill,
+    uninstall_generator_skill,
 )
 
 
@@ -33,46 +36,61 @@ description: Teach and apply the grounded course.
     return root
 
 
+def _launcher_command(bundle: Path, *arguments: str) -> list[str]:
+    if os.name == "nt":
+        launcher = bundle / "scripts/video-to-skill.cmd"
+        return [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", str(launcher), *arguments]
+    return [str(bundle / "scripts/video-to-skill"), *arguments]
+
+
 def test_install_generator_skill_is_idempotent(tmp_path: Path) -> None:
     path, status = install_generator_skill(tmp_path)
     assert status == "installed"
-    assert path.is_file()
     assert "name: video-to-skill" in path.read_text(encoding="utf-8")
     bundle = path.parent
-    engine = bundle / "scripts/engine.py"
     posix_launcher = bundle / "scripts/video-to-skill"
-    windows_launcher = bundle / "scripts/video-to-skill.cmd"
     runtime = json.loads((bundle / "runtime.json").read_text(encoding="utf-8"))
-    assert engine.is_file()
-    assert posix_launcher.is_file()
-    assert windows_launcher.is_file()
+    assert sorted(item.name for item in (bundle / "scripts").iterdir()) == [
+        "video-to-skill",
+        "video-to-skill.cmd",
+    ]
+    assert (bundle / "references/worker-protocol.md").is_file()
     if os.name != "nt":
         assert posix_launcher.stat().st_mode & stat.S_IXUSR
     assert runtime["python_executable"] == str(Path(sys.executable).absolute())
-    assert runtime["engine_entry"] == "scripts/engine.py"
-    assert runtime["launchers"] == {
-        "posix": "scripts/video-to-skill",
-        "windows": "scripts/video-to-skill.cmd",
-    }
+    assert runtime["engine_version"] == __version__
 
-    command = (
-        [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", str(windows_launcher), "--version"]
-        if os.name == "nt"
-        else [str(posix_launcher), "--version"]
-    )
     result = subprocess.run(
-        command,
+        _launcher_command(bundle, "--version"),
         check=False,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=30,
+        cwd=tmp_path,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip()
 
-    repeated_path, repeated_status = install_generator_skill(tmp_path)
-    assert repeated_path == path
-    assert repeated_status == "unchanged"
+    assert install_generator_skill(tmp_path) == (path, "unchanged")
+
+
+def test_launcher_reports_a_missing_python_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        installation, "_bound_python_executable", lambda: tmp_path / "gone" / "python"
+    )
+    path, _ = install_generator_skill(tmp_path / "skills")
+
+    result = subprocess.run(
+        _launcher_command(path.parent, "--version"),
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 127
+    assert "pip install video-to-skill" in result.stderr
 
 
 def test_install_refuses_different_existing_skill_without_force(tmp_path: Path) -> None:
@@ -104,29 +122,110 @@ def test_install_generator_refuses_to_overwrite_tampered_runtime(tmp_path: Path)
     assert launcher.read_text(encoding="utf-8") == "#!/bin/sh\nexit 42\n"
 
 
-def test_bundled_engine_entry_supports_checkout_and_installed_bundle() -> None:
-    content = bundled_engine_text()
-    assert "def _load_engine()" in content
-    assert 'REPOSITORY_ROOT / "src"' in content
-    assert "def _bootstrap_checkout()" in content
-    assert "def _prepare_runtime()" in content
-    assert "def _probe_imports(" in content
-    assert "ensure-capability" in content
-    assert "CAPABILITIES =" in content
-    assert "VIDEO_TO_SKILL_RUNTIME_ROOT" in content
-    assert '"--editable"' in content
-    assert "BOOTSTRAP_TIMEOUT_SECONDS" in content
+def test_upgrade_refreshes_the_bundle_but_same_version_edits_are_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(installation, "__version__", "0.0.1")
+    path, _ = install_generator_skill(tmp_path)
+    bundle = path.parent
+    (bundle / "scripts/engine.py").write_text("retired", encoding="utf-8")
+    (bundle / "references/retired.md").write_text("retired", encoding="utf-8")
+    path.write_text("edited by the user", encoding="utf-8")
+
+    assert not refresh_generator_skill(bundle)
+    assert path.read_text(encoding="utf-8") == "edited by the user"
+
+    monkeypatch.setattr(installation, "__version__", "0.0.2")
+    assert refresh_generator_skill(bundle)
+    assert "name: video-to-skill" in path.read_text(encoding="utf-8")
+    assert json.loads((bundle / "runtime.json").read_text())["engine_version"] == "0.0.2"
+    assert not (bundle / "scripts/engine.py").exists()
+    assert not (bundle / "references/retired.md").exists()
+    assert not refresh_generator_skill(bundle)
 
 
-def test_source_launchers_never_reuse_a_copied_checkout_venv() -> None:
-    repository_root = Path(__file__).resolve().parents[1]
-    posix = (repository_root / "scripts/video-to-skill").read_text(encoding="utf-8")
-    windows = (repository_root / "scripts/video-to-skill.cmd").read_text(encoding="utf-8")
+def test_refresh_ignores_directories_it_does_not_manage(tmp_path: Path) -> None:
+    foreign = tmp_path / "video-to-skill"
+    foreign.mkdir()
+    (foreign / "SKILL.md").write_text("someone else's", encoding="utf-8")
 
-    assert ".venv" not in posix
-    assert ".venv" not in windows
-    assert "VIDEO_TO_SKILL_PYTHON" in posix
-    assert "VIDEO_TO_SKILL_PYTHON" in windows
+    assert not refresh_generator_skill(foreign)
+    assert not refresh_generator_skill(tmp_path / "missing")
+    assert (foreign / "SKILL.md").read_text(encoding="utf-8") == "someone else's"
+
+
+def test_legacy_source_checkout_is_replaced_only_with_force(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backups = tmp_path / "backups"
+    monkeypatch.setattr(installation, "legacy_backup_root", lambda: backups)
+    legacy = tmp_path / "skills" / "video-to-skill"
+    (legacy / "src" / "video_to_skill").mkdir(parents=True)
+    (legacy / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    (legacy / "SKILL.md").write_text("old", encoding="utf-8")
+
+    with pytest.raises(ProcessingError, match="source-form copy"):
+        install_generator_skill(tmp_path / "skills")
+    assert (legacy / "SKILL.md").read_text(encoding="utf-8") == "old"
+
+    path, status = install_generator_skill(tmp_path / "skills", overwrite=True)
+    assert status == "migrated"
+    assert not (legacy / "pyproject.toml").exists()
+    assert "name: video-to-skill" in path.read_text(encoding="utf-8")
+    [moved] = list(backups.iterdir())
+    assert (moved / "SKILL.md").read_text(encoding="utf-8") == "old"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need privileges on Windows")
+def test_symlinked_installation_is_unlinked_only_with_force(tmp_path: Path) -> None:
+    elsewhere = tmp_path / "canonical"
+    elsewhere.mkdir()
+    (elsewhere / "SKILL.md").write_text("linked", encoding="utf-8")
+    root = tmp_path / "skills"
+    root.mkdir()
+    (root / "video-to-skill").symlink_to(elsewhere, target_is_directory=True)
+
+    with pytest.raises(ProcessingError, match="symbolic link"):
+        install_generator_skill(root)
+
+    path, status = install_generator_skill(root, overwrite=True)
+    assert status == "migrated"
+    assert not path.parent.is_symlink()
+    assert (elsewhere / "SKILL.md").read_text(encoding="utf-8") == "linked"
+    assert sorted(item.name for item in elsewhere.iterdir()) == ["SKILL.md"]
+
+
+def test_uninstall_removes_managed_files_and_keeps_user_files(tmp_path: Path) -> None:
+    assert uninstall_generator_skill(tmp_path)[1] == "absent"
+
+    path, _ = install_generator_skill(tmp_path)
+    assert uninstall_generator_skill(tmp_path) == (path.parent, "removed")
+    assert not path.parent.exists()
+
+    path, _ = install_generator_skill(tmp_path)
+    notes = path.parent / "references" / "my-notes.txt"
+    notes.write_text("mine", encoding="utf-8")
+    assert uninstall_generator_skill(tmp_path)[1] == "partial"
+    assert notes.read_text(encoding="utf-8") == "mine"
+    assert not path.exists()
+    assert not (path.parent / "scripts").exists()
+
+
+def test_uninstall_skips_a_skill_it_did_not_install(tmp_path: Path) -> None:
+    foreign = tmp_path / "video-to-skill"
+    foreign.mkdir()
+    (foreign / "SKILL.md").write_text("someone else's", encoding="utf-8")
+
+    assert uninstall_generator_skill(tmp_path) == (foreign, "skipped")
+    assert (foreign / "SKILL.md").is_file()
+
+
+def test_detect_hosts_reads_user_configuration_directories(tmp_path: Path) -> None:
+    assert detect_hosts(tmp_path) == []
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".agents").mkdir()
+    (tmp_path / ".cursor").write_text("a file is not a host directory", encoding="utf-8")
+    assert detect_hosts(tmp_path) == [SkillHost.CLAUDE, SkillHost.CODEX]
 
 
 def test_host_skill_roots_follow_native_conventions(tmp_path: Path) -> None:

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "video-to-skill"
-version = "0.1.0"
+version = "0.2.0"
 description = "Compile courses and tutorial videos into grounded, portable Agent Skills."
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
@@ -65,11 +65,6 @@ openai-compatible = "video_to_skill.visual:OpenAICompatibleVisionAnalyzer"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/video_to_skill"]
-
-[tool.hatch.build.targets.wheel.force-include]
-"SKILL.md" = "video_to_skill/bundled/SKILL.md"
-"references" = "video_to_skill/bundled/references"
-"scripts/video_to_skill.py" = "video_to_skill/bundled/engine.py"
 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers"
