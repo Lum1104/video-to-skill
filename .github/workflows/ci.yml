@@ -12,16 +12,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v10
         with:
           python-version: "3.12"
-          cache: pip
-      - run: pip install -e ".[dev]"
-      - run: ruff check .
-      - run: ruff format --check .
-      - run: mypy
-      - run: mypy --platform win32
-      - run: agentskills validate "$GITHUB_WORKSPACE"
+      - run: uv sync --locked --extra dev
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run mypy --platform win32
+      - name: Validate the packaged Skill as a host would install it
+        run: |
+          uv run video-to-skill install-skill .video-to-skill/skills
+          uv run agentskills validate .video-to-skill/skills/video-to-skill
 
   test:
     env:
@@ -41,13 +43,32 @@ jobs:
           echo "TMPDIR=$GITHUB_WORKSPACE/.video-to-skill/ci-tmp" >> "$GITHUB_ENV"
           echo "TEMP=$GITHUB_WORKSPACE/.video-to-skill/ci-tmp" >> "$GITHUB_ENV"
           echo "TMP=$GITHUB_WORKSPACE/.video-to-skill/ci-tmp" >> "$GITHUB_ENV"
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v10
         with:
           python-version: ${{ matrix.python }}
-          cache: pip
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
         if: runner.os == 'Linux'
       - run: choco install ffmpeg --no-progress -y
         if: runner.os == 'Windows'
-      - run: pip install -e ".[dev]"
-      - run: pytest --basetemp=.video-to-skill/pytest --cov=video_to_skill --cov-report=term-missing
+      - run: uv sync --locked --extra dev
+      - run: uv run pytest --basetemp=.video-to-skill/pytest --cov=video_to_skill --cov-report=term-missing
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.12"
+      - run: uv build
+      - name: Install the wheel with pip and run the installed Skill
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
+          export HOME="$RUNNER_TEMP/home"
+          mkdir -p "$HOME/.claude"
+          "$RUNNER_TEMP/venv/bin/video-to-skill" install
+          cd "$RUNNER_TEMP"
+          "$HOME/.claude/skills/video-to-skill/scripts/video-to-skill" --version
+          "$RUNNER_TEMP/venv/bin/video-to-skill" uninstall
+          test ! -e "$HOME/.claude/skills/video-to-skill"

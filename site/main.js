@@ -12,7 +12,7 @@
     "hero.example": "看一个示例 Skill",
     "feature.eyebrow": "开源 · MIT",
     "feature.title": "一条命令安装，一个链接开始。",
-    "feature.body": "把它装成一个 Skill，新开一个会话，然后给它一个视频。Python 运行环境由 Skill 自己隔离维护，不用建虚拟环境，也不用敲 pip。",
+    "feature.body": "安装这个包，让它为本机的 AI 助手配置好 Skill，然后新开一个会话，给它一个视频。Skill 运行的就是你安装的这个包，升级只需要一条 pip 命令。",
     "feature.step1": "安装",
     "feature.step2": "在 Claude Code 中运行",
     "feature.note": "需要 Python 3.11–3.13 和 FFmpeg。在 Codex 中请使用 <code>$video-to-skill</code>。",

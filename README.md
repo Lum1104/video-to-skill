@@ -32,21 +32,18 @@ See [Ambitious AI Startup Playbook](https://github.com/Lum1104/ambitious-ai-star
 
 ## Install
 
-Install with the [Agent Skills CLI](https://github.com/vercel-labs/skills) (requires Node.js / `npx`):
-
 ```bash
-npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent claude-code --agent codex --yes
+pip install video-to-skill
+video-to-skill install
 ```
 
-Or ask Claude Code / Codex directly:
+`video-to-skill install` detects Claude Code, Codex, GitHub Copilot, and Cursor, and installs the Skill for each one it finds. Pick hosts yourself with `--platform claude` (repeat the option for several), or add `--project` to install into the current project. Start a new session after installing.
 
-```text
-Install video-to-skill globally from https://github.com/Lum1104/video-to-skill and verify its private runtime.
-```
+**Prerequisites**: Python 3.11–3.13 and FFmpeg (`ffmpeg` + `ffprobe`). The Skill runs in the Python environment you installed it into. Optional local ASR (`faster-whisper`) and OCR (`rapidocr`) are added to that environment only when a source needs them.
 
-Start a new session after installing.
+Upgrade with `pip install -U video-to-skill`; the installed Skill is refreshed the next time it runs. `video-to-skill uninstall` removes the Skill and leaves your generated Skills in place.
 
-**Prerequisites**: Python 3.11–3.13, FFmpeg (`ffmpeg` + `ffprobe`), and network access on first run. The Skill creates and manages its own private Python runtime automatically—you do not need to create a virtualenv or run `pip`. Optional local ASR (`faster-whisper`) and OCR (`rapidocr`) are installed inside that private runtime only when needed.
+If you installed an earlier release with `npx skills add`, run `video-to-skill install --force` once to replace that copy.
 
 ## Usage
 

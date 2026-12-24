@@ -110,12 +110,13 @@ def test_failed_installation_reports_the_command_to_run_by_hand(
     _fake_pip(monkeypatch, tmp_path, returncode=1, stderr=f"{sys.executable}: No module named pip")
     with pytest.raises(DependencyError) as no_pip:
         capabilities.ensure_capability("ocr")
-    assert "has no pip" in str(no_pip.value)
-    assert f'-m pip install "video-to-skill[ocr]=={__version__}"' in str(no_pip.value)
+    assert "-m ensurepip" in str(no_pip.value)
 
     _fake_pip(monkeypatch, tmp_path, returncode=1, stderr="noise\nERROR: No matching distribution")
-    with pytest.raises(DependencyError, match="No matching distribution"):
+    with pytest.raises(DependencyError) as failed:
         capabilities.ensure_capability("ocr")
+    assert "No matching distribution" in str(failed.value)
+    assert f'-m pip install "video-to-skill[ocr]=={__version__}"' in str(failed.value)
 
     _fake_pip(monkeypatch, tmp_path, importable_after=False)
     with pytest.raises(DependencyError, match="still fail to import"):

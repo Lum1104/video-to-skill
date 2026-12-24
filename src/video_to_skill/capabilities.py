@@ -174,9 +174,11 @@ def ensure_capability(name: str) -> str:
             ) from exc
         if result.returncode != 0:
             if "No module named pip" in result.stderr:
-                reason = "this Python environment has no pip"
-            else:
-                reason = (result.stderr.strip().splitlines() or ["pip failed"])[-1]
+                raise DependencyError(
+                    f"Could not install {capability.label}: this Python environment has no "
+                    f"pip. Add it with `{sys.executable} -m ensurepip`, then retry."
+                )
+            reason = (result.stderr.strip().splitlines() or ["pip failed"])[-1]
             raise DependencyError(
                 f"Could not install {capability.label}: {reason}. Run it yourself: {manual}"
             )

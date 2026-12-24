@@ -1361,8 +1361,18 @@ def _refresh_invoking_skill() -> None:
         )
 
 
+def _expose_environment_programs() -> None:
+    """Let the engine find programs installed with it, such as yt-dlp, without activation."""
+
+    scripts = str(Path(sys.executable).parent)
+    entries = [entry for entry in os.environ.get("PATH", "").split(os.pathsep) if entry]
+    if scripts not in entries:
+        os.environ["PATH"] = os.pathsep.join([scripts, *entries])
+
+
 def run() -> None:
     try:
+        _expose_environment_programs()
         _refresh_invoking_skill()
         app()
     except KeyboardInterrupt:

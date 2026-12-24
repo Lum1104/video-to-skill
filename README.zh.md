@@ -32,21 +32,18 @@
 
 ## 安装
 
-推荐使用 [Agent Skills CLI](https://github.com/vercel-labs/skills) 一键安装（需要 Node.js / `npx`）：
-
 ```bash
-npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent claude-code --agent codex --yes
+pip install video-to-skill
+video-to-skill install
 ```
 
-或者直接让 Claude Code / Codex 帮你装：
+`video-to-skill install` 会检测本机的 Claude Code、Codex、GitHub Copilot 和 Cursor，检测到哪个就给哪个装上 Skill。想自己指定，用 `--platform claude`（可重复写多个）；想装到当前项目里，加 `--project`。装完后重开一个新会话即可生效。
 
-```text
-从 https://github.com/Lum1104/video-to-skill 全局安装 video-to-skill，并检查它的私有运行环境。
-```
+**环境要求**：Python 3.11–3.13、FFmpeg（`ffmpeg` + `ffprobe`）。Skill 就运行在你执行 `pip install` 的那个 Python 环境里。本地语音转写（`faster-whisper`）和 OCR（`rapidocr`）等可选依赖只在视频确实需要时才装进这个环境。
 
-装完后重开一个新会话即可生效。
+升级用 `pip install -U video-to-skill`，已安装的 Skill 会在下次运行时自动更新。`video-to-skill uninstall` 会移除 Skill，你生成的课程 Skill 不受影响。
 
-**环境要求**：Python 3.11–3.13、FFmpeg（`ffmpeg` + `ffprobe`），首次运行需要联网。运行环境完全由 Skill 自己隔离维护，不用你手动建 venv，也不用敲 `pip`。本地语音转写（`faster-whisper`）和 OCR（`rapidocr`）等可选依赖也只会在真用得上时按需装进私有环境里。
+如果之前是用 `npx skills add` 装的旧版本，运行一次 `video-to-skill install --force` 替换掉旧的那份即可。
 
 ## 快速上手
 

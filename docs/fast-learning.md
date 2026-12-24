@@ -4,10 +4,8 @@ The fast commands accept a problem such as `Blender 4.3 glass dispersion`. They 
 
 ## Installation
 
-From a checkout:
-
 ```bash
-uv tool install .
+pip install video-to-skill
 video-to-skill --help
 ```
 

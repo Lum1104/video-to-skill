@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -561,3 +562,16 @@ def test_install_without_a_detected_host_asks_for_a_platform(tmp_path: Path, mon
     result = runner.invoke(app, ["install", "--platform", "cursor"])
     assert result.exit_code == 0, result.output
     assert (tmp_path / ".cursor/skills/video-to-skill/SKILL.md").is_file()
+
+
+def test_engine_finds_programs_installed_beside_its_interpreter(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from video_to_skill import cli
+
+    monkeypatch.setattr(cli.sys, "executable", str(tmp_path / "bin" / "python"))
+    monkeypatch.setenv("PATH", "/usr/bin")
+
+    cli._expose_environment_programs()
+    cli._expose_environment_programs()
+    assert os.environ["PATH"].split(os.pathsep) == [str(tmp_path / "bin"), "/usr/bin"]
