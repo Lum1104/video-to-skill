@@ -34,6 +34,7 @@ jobs:
         python: ["3.11", "3.12", "3.13"]
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Prepare test workspace
@@ -63,7 +64,7 @@ jobs:
       - run: uv build
       - name: Install the wheel with pip and run the installed Skill
         run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
+          uv venv --seed "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
           export HOME="$RUNNER_TEMP/home"
           mkdir -p "$HOME/.claude"
