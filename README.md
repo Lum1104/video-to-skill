@@ -28,7 +28,7 @@ For a video or course, `video-to-skill` organizes the material into a portable S
 - `assets/` — sparse, verified PNG screenshots only where visual state matters
 - `sources.md`, `source-map.md`, `provenance.json` — timestamped citations and explicit coverage of any missing or failed videos
 
-See [Ambitious AI Startup Playbook](https://github.com/Lum1104/ambitious-ai-startup-playbook) for an example generated Skill (`generated-skills/` submodule: `git submodule update --init --recursive`).
+See [Ambitious AI Startup Playbook](https://github.com/Lum1104/ambitious-ai-startup-playbook) for four Skills from one founder interview, published in English with timestamped sources (`generated-skills/` submodule: `git submodule update --init --recursive`).
 
 ## Install
 
@@ -39,7 +39,7 @@ video-to-skill install
 
 `video-to-skill install` detects Claude Code, Codex, GitHub Copilot, and Cursor, and installs the Skill for each one it finds. Pick hosts yourself with `--platform claude` (repeat the option for several), or add `--project` to install into the current project. Start a new session after installing.
 
-**Prerequisites**: Python 3.11–3.13 and FFmpeg (`ffmpeg` + `ffprobe`). The Skill runs in the Python environment you installed it into. Optional local ASR (`faster-whisper`) and OCR (`rapidocr`) are added to that environment only when a source needs them.
+**Prerequisites**: Python 3.11–3.13 and FFmpeg (`ffmpeg` + `ffprobe`). YouTube sources also need Deno 2.3+ or Node.js 22+ on `PATH`. The Skill runs in the Python environment you installed it into. Optional local ASR (`faster-whisper`) and OCR (`rapidocr`) are added to that environment only when a source needs them.
 
 Upgrade with `pip install -U video-to-skill`; the installed Skill is refreshed the next time it runs. `video-to-skill uninstall` removes the Skill and leaves your generated Skills in place.
 
