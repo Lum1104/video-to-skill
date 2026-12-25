@@ -3594,7 +3594,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.12,<1" },
     { name = "types-pywin32", marker = "extra == 'dev'", specifier = ">=311,<313" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6,<7" },
-    { name = "webvtt-py", specifier = ">=0.9,<1" },
+    { name = "webvtt-py", specifier = ">=0.9,<2" },
     { name = "whisperx", marker = "extra == 'diarization'", specifier = ">=3.3,<4" },
     { name = "yt-dlp", specifier = ">=2026.12.12" },
     { name = "yt-dlp-ejs", specifier = ">=0.9,<1" },
@@ -3603,11 +3603,11 @@ provides-extras = ["promo", "asr", "diarization", "ocr", "dev"]
 
 [[package]]
 name = "webvtt-py"
-version = "0.9.0"
+version = "1.0.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/65/ee/c8dc116ea5b4814d40691fb68f003429ae12a687e27e5bba5504316905c5/webvtt_py-0.9.0.tar.gz", hash = "sha256:41dc52bb48a3a3cd0a01b2b57a1c6a87d085e6362e4bd0d45bc40fb24272463e", size = 178417, upload-time = "2026-12-06T11:11:17.798Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/85/85/e10653020650f2672815c712c9ee57895c682279efa61d9445e0bcab9cfe/webvtt_py-1.0.0.tar.gz", hash = "sha256:a4ced271b2a6128f31ff38d40a4d541df023fa9977d3ebf7408a68e9fd0aada8", size = 175933, upload-time = "2026-12-19T11:20:38.041Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8b/04/8c670682d511e12fde4f2bf3a519a1826a848f67b7a4013a0623ff1ee8d1/webvtt_py-0.9.0-py3-none-any.whl", hash = "sha256:f2bb6d8858fa51ccaa605603610ffa5fe1596aae41dc73fc9a5b321fba85dc21", size = 71419, upload-time = "2026-12-06T11:11:16.7Z" },
+    { url = "https://files.pythonhosted.org/packages/d1/67/bdc041883dab669d9e784b9b2f195ac7d48d82cbc063110bce6cd8710265/webvtt_py-1.0.0-py3-none-any.whl", hash = "sha256:91753ce0f3ca5f5706ad5fc5c42b71cb566fc399ea8dcb6d5a2905392549c0db", size = 66943, upload-time = "2026-12-19T11:20:36.766Z" },
 ]
 
 [[package]]
