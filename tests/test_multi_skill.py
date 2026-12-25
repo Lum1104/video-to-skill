@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -218,6 +219,28 @@ def test_multi_skill_parallel_pipeline_builds_and_installs_pack(
     assert manifest["skill_count"] == 2
     installed_names = [entry["name"] for entry in manifest["skills"]]
     assert installed_names == ["conviction-calibration", "decision-postmortem"]
+    assert "workspace" not in manifest
+    assert str(tmp_path) not in manifest_path.read_text(encoding="utf-8")
+    relocated_pack = tmp_path / "relocated-pack"
+    shutil.copytree(pack_output, relocated_pack)
     for entry in manifest["skills"]:
+        assert not Path(entry["generated_path"]).is_absolute()
+        assert "installed_path" not in entry
+        assert "validation_report_path" not in entry
+        assert (relocated_pack / entry["generated_path"] / "SKILL.md").is_file()
+        receipt = json.loads(
+            (relocated_pack / entry["generated_path"] / "build-manifest.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert receipt["build_id"] == entry["build_id"]
+    workspace_manifest = json.loads(
+        Path(str(complete.completion["workspace_pack_manifest_path"])).read_text(encoding="utf-8")
+    )
+    assert workspace_manifest["workspace"] == str(workspace.root)
+    assert workspace_manifest["skills"] == complete.completion["skills"]
+    assert [entry["id"] for entry in workspace_manifest["skills"]] == installed_names
+    for entry in workspace_manifest["skills"]:
         assert (Path(entry["generated_path"]) / "SKILL.md").is_file()
         assert (Path(entry["installed_path"]) / "SKILL.md").is_file()
+        assert Path(entry["validation_report_path"]).is_file()

@@ -28,7 +28,7 @@ For a video or course, `video-to-skill` organizes the material into a portable S
 - `assets/` — sparse, verified PNG screenshots only where visual state matters
 - `sources.md`, `source-map.md`, `provenance.json` — timestamped citations and explicit coverage of any missing or failed videos
 
-See [Ambitious AI Startup Playbook](https://github.com/Lum1104/ambitious-ai-startup-playbook) for an example generated Skill (`generated-skills/` submodule: `git submodule update --init --recursive`).
+See [Ambitious AI Startup Playbook](https://github.com/Lum1104/ambitious-ai-startup-playbook) for four Skills from one founder interview, published in English with timestamped sources (`generated-skills/` submodule: `git submodule update --init --recursive`).
 
 ## Install
 

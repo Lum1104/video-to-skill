@@ -657,6 +657,7 @@ def _advance_multi_skill_pack(
             parallel_group="pack-delivery-conflict",
         )
 
+    portable_entries: list[dict[str, object]] = []
     installed_entries: list[dict[str, object]] = []
     for skill, skill_view, skill_output in compiled_ready:
         built = build_workspace_skill(
@@ -668,34 +669,43 @@ def _advance_multi_skill_pack(
             skill_root=configured_skill_root,
             run_official_validation=bool(configuration["run_official_validation"]),
         )
+        portable_entry: dict[str, object] = {
+            "id": skill.id,
+            "name": built.name,
+            "title": skill.title,
+            "description": skill.description,
+            "build_id": built.build_id,
+            "generated_path": built.generated_path.resolve()
+            .relative_to(pack_output_root.resolve())
+            .as_posix(),
+            "semantic_unit_ids": skill.semantic_unit_ids,
+            "prerequisites": skill.prerequisites,
+        }
+        portable_entries.append(portable_entry)
         installed_entries.append(
             {
-                "id": skill.id,
-                "name": built.name,
-                "title": skill.title,
-                "description": skill.description,
-                "build_id": built.build_id,
+                **portable_entry,
                 "generated_path": str(built.generated_path),
                 "installed_path": str(built.installed_path),
                 "validation_report_path": str(built.validation_report_path),
-                "semantic_unit_ids": skill.semantic_unit_ids,
-                "prerequisites": skill.prerequisites,
             }
         )
 
     plan, _plan_record = load_canonical_skill_pack_plan(base_workspace)
     pack_manifest = {
         "schema_version": 1,
-        "workspace": str(base_workspace.root),
         "decomposition_mode": plan.decomposition_mode,
         "rationale": plan.rationale,
         "host": host.value,
         "skill_count": len(installed_entries),
-        "skills": installed_entries,
+        "skills": portable_entries,
     }
     workspace_manifest_path = base_workspace.analysis_dir / "pack-manifest.json"
     output_manifest_path = pack_output_root / "pack-manifest.json"
-    base_workspace.write_json(workspace_manifest_path, pack_manifest)
+    base_workspace.write_json(
+        workspace_manifest_path,
+        {**pack_manifest, "workspace": str(base_workspace.root), "skills": installed_entries},
+    )
     atomic_write_json(output_manifest_path, pack_manifest)
 
     return RunEnvelope(

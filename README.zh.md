@@ -28,7 +28,7 @@
 - `assets/` — 只在画面信息确实关键时才截取的少量 PNG 关键帧，张张经过校验
 - `sources.md`、`source-map.md`、`provenance.json` — 带时间戳的溯源索引，哪个视频漏了、失败了都会写明
 
-想先看看成品长什么样？可以参考示例 Skill [Ambitious AI Startup Playbook](https://github.com/Lum1104/ambitious-ai-startup-playbook)（位于 `generated-skills/` 子模块，运行 `git submodule update --init --recursive` 即可拉取）。
+查看示例合集 [Ambitious AI Startup Playbook](https://github.com/Lum1104/ambitious-ai-startup-playbook)：一场创业访谈形成四个英文 Skill，每个 Skill 都附有来源时间戳。合集位于 `generated-skills/` 子模块，运行 `git submodule update --init --recursive` 即可获取。
 
 ## 安装
 
