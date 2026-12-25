@@ -1,3 +1,12 @@
+<p align="center">
+  <a href="https://lum.is-a.dev/video-to-skill/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png" />
+      <img src="docs/logo-light.png" alt="video-to-skill" width="360" />
+    </picture>
+  </a>
+</p>
+
 # video-to-skill
 
 [English](README.md) | **中文**
@@ -19,25 +28,22 @@
 - `assets/` — 只在画面信息确实关键时才截取的少量 PNG 关键帧，张张经过校验
 - `sources.md`、`source-map.md`、`provenance.json` — 带时间戳的溯源索引，哪个视频漏了、失败了都会写明
 
-想先看看成品长什么样？可以参考示例 Skill [Ambitious AI Startup Playbook](https://github.com/Lum1104/ambitious-ai-startup-playbook)（位于 `generated-skills/` 子模块，运行 `git submodule update --init --recursive` 即可拉取）。
+查看示例合集 [Ambitious AI Startup Playbook](https://github.com/Lum1104/ambitious-ai-startup-playbook)：一场创业访谈形成四个英文 Skill，每个 Skill 都附有来源时间戳。合集位于 `generated-skills/` 子模块，运行 `git submodule update --init --recursive` 即可获取。
 
 ## 安装
 
-推荐使用 [Agent Skills CLI](https://github.com/vercel-labs/skills) 一键安装（需要 Node.js / `npx`）：
-
 ```bash
-npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent claude-code --agent codex --yes
+pip install video-to-skill
+video-to-skill install
 ```
 
-或者直接让 Claude Code / Codex 帮你装：
+`video-to-skill install` 会检测本机的 Claude Code、Codex、GitHub Copilot 和 Cursor，检测到哪个就给哪个装上 Skill。想自己指定，用 `--platform claude`（可重复写多个）；想装到当前项目里，加 `--project`。装完后重开一个新会话即可生效。
 
-```text
-从 https://github.com/Lum1104/video-to-skill 全局安装 video-to-skill，并检查它的私有运行环境。
-```
+**环境要求**：Python 3.11–3.13、FFmpeg（`ffmpeg` + `ffprobe`）。处理 YouTube 视频还需要 `PATH` 上有 Deno 2.3+ 或 Node.js 22+。Skill 就运行在你执行 `pip install` 的那个 Python 环境里。本地语音转写（`faster-whisper`）和 OCR（`rapidocr`）等可选依赖只在视频确实需要时才装进这个环境。
 
-装完后重开一个新会话即可生效。
+升级用 `pip install -U video-to-skill`，已安装的 Skill 会在下次运行时自动更新。`video-to-skill uninstall` 会移除 Skill，你生成的课程 Skill 不受影响。
 
-**环境要求**：Python 3.11–3.13、FFmpeg（`ffmpeg` + `ffprobe`），首次运行需要联网。运行环境完全由 Skill 自己隔离维护，不用你手动建 venv，也不用敲 `pip`。本地语音转写（`faster-whisper`）和 OCR（`rapidocr`）等可选依赖也只会在真用得上时按需装进私有环境里。
+如果之前是用 `npx skills add` 装的旧版本，运行一次 `video-to-skill install --force` 替换掉旧的那份即可。
 
 ## 快速上手
 
@@ -85,6 +91,8 @@ npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent cl
 引擎会校验 subagent 提交的结果，通过后才能展示操作卡片、安装 Skill 或作为已学操作检索。操作卡片包含时间戳链接、有来源依据的快捷键，以及最多三张视频画面。主助手随后可以把步骤应用到当前任务，并验证实际结果；已经保存的操作可以在后续任务中复用。
 
 整理过程通过宿主的原生 subagent 工具使用现有模型能力。CLI 与 MCP 的任务流程、运行环境要求、本地查找和卡片选项见[操作学习指南](docs/fast-learning.md)。
+
+当助手自行决定学习时，会先查找已保存的操作，然后列出找到的视频（含日期和操作系统），学习前先征求你的同意。搜索优先选择较新且匹配你操作系统的视频，并对过旧或不匹配的视频给出提示。设置 `VIDEO_TO_SKILL_AUTO_LEARN=1` 可跳过询问。
 
 ### 通过 MCP 接入助手
 

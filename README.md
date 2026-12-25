@@ -1,3 +1,12 @@
+<p align="center">
+  <a href="https://lum.is-a.dev/video-to-skill/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png" />
+      <img src="docs/logo-light.png" alt="video-to-skill" width="360" />
+    </picture>
+  </a>
+</p>
+
 # video-to-skill
 
 **English** | [中文](README.zh.md)
@@ -19,25 +28,22 @@ For a video or course, `video-to-skill` organizes the material into a portable S
 - `assets/` — sparse, verified PNG screenshots only where visual state matters
 - `sources.md`, `source-map.md`, `provenance.json` — timestamped citations and explicit coverage of any missing or failed videos
 
-See [Ambitious AI Startup Playbook](https://github.com/Lum1104/ambitious-ai-startup-playbook) for an example generated Skill (`generated-skills/` submodule: `git submodule update --init --recursive`).
+See [Ambitious AI Startup Playbook](https://github.com/Lum1104/ambitious-ai-startup-playbook) for four Skills from one founder interview, published in English with timestamped sources (`generated-skills/` submodule: `git submodule update --init --recursive`).
 
 ## Install
 
-Install with the [Agent Skills CLI](https://github.com/vercel-labs/skills) (requires Node.js / `npx`):
-
 ```bash
-npx skills add Lum1104/video-to-skill --skill video-to-skill --global --agent claude-code --agent codex --yes
+pip install video-to-skill
+video-to-skill install
 ```
 
-Or ask Claude Code / Codex directly:
+`video-to-skill install` detects Claude Code, Codex, GitHub Copilot, and Cursor, and installs the Skill for each one it finds. Pick hosts yourself with `--platform claude` (repeat the option for several), or add `--project` to install into the current project. Start a new session after installing.
 
-```text
-Install video-to-skill globally from https://github.com/Lum1104/video-to-skill and verify its private runtime.
-```
+**Prerequisites**: Python 3.11–3.13 and FFmpeg (`ffmpeg` + `ffprobe`). YouTube sources also need Deno 2.3+ or Node.js 22+ on `PATH`. The Skill runs in the Python environment you installed it into. Optional local ASR (`faster-whisper`) and OCR (`rapidocr`) are added to that environment only when a source needs them.
 
-Start a new session after installing.
+Upgrade with `pip install -U video-to-skill`; the installed Skill is refreshed the next time it runs. `video-to-skill uninstall` removes the Skill and leaves your generated Skills in place.
 
-**Prerequisites**: Python 3.11–3.13, FFmpeg (`ffmpeg` + `ffprobe`), and network access on first run. The Skill creates and manages its own private Python runtime automatically—you do not need to create a virtualenv or run `pip`. Optional local ASR (`faster-whisper`) and OCR (`rapidocr`) are installed inside that private runtime only when needed.
+If you installed an earlier release with `npx skills add`, run `video-to-skill install --force` once to replace that copy.
 
 ## Usage
 
@@ -83,6 +89,8 @@ Invoke the installed Skill:
 | Codex | `$video-to-skill Learn Blender's bevel tool and save it as a reusable Skill.` |
 
 The engine validates the subagent's result before the operation can be displayed, installed, or recalled. The operation card shows timestamp links, supported shortcuts, and up to three video frames. The main agent can then apply the steps to your task and verify the result. Saved operations remain available for later use.
+
+When the agent starts learning on its own, it checks saved operations first, then shows the videos it found (date and operating system included) and asks before learning from one. The search prefers recent videos for your operating system and warns about old or mismatching ones. Set `VIDEO_TO_SKILL_AUTO_LEARN=1` to skip that question.
 
 Authoring uses your host's existing model through its native subagent tools. The [operation-learning guide](docs/fast-learning.md) covers the CLI and MCP task protocol, runtime requirements, local recall, and card options.
 

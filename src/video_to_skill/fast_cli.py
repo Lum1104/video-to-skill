@@ -10,7 +10,7 @@ import httpx
 import typer
 from platformdirs import user_cache_path
 
-from video_to_skill.errors import VideoToSkillError
+from video_to_skill.errors import ProcessingError, VideoToSkillError
 from video_to_skill.fast_learn import FastLearner
 from video_to_skill.fast_models import OperationResult
 from video_to_skill.fast_output import capture_frame, markdown, render_hud, save_skill, show_hud
@@ -55,13 +55,13 @@ def register_fast_commands(app: typer.Typer) -> None:
         refresh: bool = False,
     ) -> None:
         """Find relevant tutorials and inspect their actual captions before ranking them."""
-        results, hit = TutorialSearch(FastStore(cache)).search(
-            query, language=language, limit=limit, refresh=refresh
-        )
+        searcher = TutorialSearch(FastStore(cache))
+        results, hit = searcher.search(query, language=language, limit=limit, refresh=refresh)
         typer.echo(
             json.dumps(
                 {
                     "cache_hit": hit,
+                    "warnings": searcher.warnings,
                     "tutorials": [
                         {**item.model_dump(mode="json"), "url": item.url} for item in results
                     ],
@@ -69,6 +69,25 @@ def register_fast_commands(app: typer.Typer) -> None:
                 ensure_ascii=False,
                 indent=2,
             )
+        )
+
+    @app.command("import-captions")
+    @command_errors
+    def import_captions(
+        query: str,
+        url: Annotated[str, typer.Option(help="The video the transcript belongs to.")],
+        file: Annotated[Path, typer.Option(help="WebVTT or timestamped transcript text.")],
+        cache: CacheOption = DEFAULT_CACHE,
+        language: str = "auto",
+    ) -> None:
+        """Import a transcript read in a browser when YouTube blocks caption downloads."""
+        if file.stat().st_size > 2 * 1024 * 1024:
+            raise ProcessingError("Caption file exceeds 2 MiB")
+        tutorial, cues = TutorialSearch(FastStore(cache)).import_captions(
+            query, url, file.read_text(encoding="utf-8-sig"), language=language
+        )
+        typer.echo(
+            json.dumps({"video_id": tutorial.video_id, "url": tutorial.url, "cues": len(cues)})
         )
 
     @app.command("learn")
@@ -116,6 +135,8 @@ def register_fast_commands(app: typer.Typer) -> None:
         if json_output:
             typer.echo(json.dumps(output, ensure_ascii=False, indent=2))
         else:
+            for warning in learner.search.warnings:
+                typer.echo(f"WARNING: {warning}", err=True)
             typer.echo(markdown(lesson))
             typer.echo(f"Lesson: {lesson.id} | Cache hit: {hit}")
             for key in ("hud", "installation"):

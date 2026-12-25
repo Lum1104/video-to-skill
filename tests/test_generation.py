@@ -24,12 +24,13 @@ from video_to_skill.generation import (
     course_skill_build_id,
     render_course_skill_package,
 )
+from video_to_skill.installation import bundled_skill_text
 from video_to_skill.utils import hash_file
 from video_to_skill.validation import validate_skill
 
 
 def test_generator_skill_owns_the_complete_user_workflow() -> None:
-    generator = (Path(__file__).parents[1] / "SKILL.md").read_text(encoding="utf-8")
+    generator = bundled_skill_text()
     assert "Own the complete workflow" in generator
     assert "Process every accessible playlist or course item by default" in generator
     assert "invoke a second tutor Skill" in generator

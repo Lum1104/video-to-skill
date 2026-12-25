@@ -24,3 +24,7 @@ class AuthorCompilationError(ProcessingError):
 
 class ValidationError(VideoToSkillError):
     """A generated skill violates the package contract."""
+
+
+class RateLimitedError(ProcessingError):
+    """YouTube refused further requests (HTTP 429); retrying now only prolongs the block."""

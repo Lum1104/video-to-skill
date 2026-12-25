@@ -6,8 +6,11 @@ Resolve the generator's `scripts/video-to-skill` launcher as described in `SKILL
 
 ```bash
 "$V2S_ENGINE" recall "APPLICATION VERSION OPERATION"
-"$V2S_ENGINE" learn "APPLICATION VERSION OPERATION" --json
+"$V2S_ENGINE" search "APPLICATION VERSION OPERATION"
+"$V2S_ENGINE" learn "APPLICATION VERSION OPERATION" --url CHOSEN_URL --json
 ```
+
+Choose the video first (see "Choose the source video" in `SKILL.md`): `"$V2S_ENGINE" search "QUERY"`, then `learn "QUERY" --url URL --json`.
 
 `recall` returns only ready operations. Check that a remembered operation matches the current application, version, operating system, and goal before using it.
 
@@ -18,7 +21,7 @@ The `learn` response has one of two states:
 
 For an `operation-author` action, give the subagent this assignment:
 
-> Use the assigned persona. Read the task, evidence packet, and result schema at TASK_PATH. Organize the demonstrated procedure into ordered steps, preserve prerequisites and cautions, and cite every claim. Use `ENGINE tutorial-frame LESSON_ID --cue-id CUE_ID --cache CACHE` when a source frame is needed. Write the result to the task's `result_path`, then use ENGINE with the task's `submit` arguments. Return the ready lesson ID and material limitations. If evidence cannot support the requested operation, report the blocker.
+> Use the assigned persona. Read the task, evidence packet, and result schema at TASK_PATH. Organize the demonstrated procedure into ordered steps, report the operating system and software version visible in the frames and any mismatch with the request, preserve prerequisites and cautions, and cite every claim. Use `ENGINE tutorial-frame LESSON_ID --cue-id CUE_ID --cache CACHE` when a source frame is needed. Write the result to the task's `result_path`, then use ENGINE with the task's `submit` arguments. Return the ready lesson ID and material limitations. If evidence cannot support the requested operation, report the blocker.
 
 Supply the resolved absolute generator launcher as ENGINE when dispatching the worker.
 

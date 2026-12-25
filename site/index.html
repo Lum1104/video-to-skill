@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>video-to-skill — Turn videos into Agent Skills</title>
+  <meta name="description" content="Turn videos, playlists, and courses into evidence-grounded Agent Skills for Claude Code and Codex, with every step traceable to a timestamp.">
+  <meta property="og:title" content="video-to-skill">
+  <meta property="og:description" content="Turn the videos you learn from into skills your agent can use.">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#faf9f5">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="main.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main" data-i18n="skip">Skip to main content</a>
+
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top" aria-label="video-to-skill">
+        <span class="brand-v" aria-hidden="true">vide<i class="brand-o"></i></span><span class="brand-ff" aria-hidden="true"><i></i><i></i></span><span class="brand-s" aria-hidden="true">skill</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#ways" data-i18n="nav.ways">Two ways in</a>
+        <a href="#what" data-i18n="nav.what">What you get</a>
+        <a href="#how" data-i18n="nav.how">How it works</a>
+        <a href="#privacy" data-i18n="nav.privacy">Privacy</a>
+        <a href="https://github.com/Lum1104/video-to-skill/tree/main/docs" data-i18n="nav.docs">Docs</a>
+      </nav>
+      <div class="nav-actions">
+        <button class="lang" type="button" id="lang-toggle" aria-label="Switch language">中文</button>
+        <a class="btn btn-dark" href="https://github.com/Lum1104/video-to-skill">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" id="top">
+      <h1 class="reveal" data-i18n="hero.title">Turn the videos you learn from into <u>skills</u> your agent can <u>use</u>.</h1>
+      <div class="hero-side reveal">
+        <p class="lead" data-i18n="hero.lead">Courses, playlists, and tutorials hold methods worth keeping. video-to-skill organizes them into Agent Skills for Claude Code and Codex, with every step traceable to a timestamp.</p>
+        <div class="hero-cta">
+          <a class="btn btn-dark" href="#install" data-i18n="hero.install">Install</a>
+          <a class="link-arrow" href="https://github.com/Lum1104/ambitious-ai-startup-playbook" data-i18n="hero.example">See an example Skill</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap" id="install">
+      <div class="feature reveal">
+        <div class="feature-text">
+          <p class="eyebrow" data-i18n="feature.eyebrow">Open source · MIT</p>
+          <h2 data-i18n="feature.title">One command to install. One link to start.</h2>
+          <p class="serif" data-i18n="feature.body">Install the package, let it set up the Skill for the agents on your machine, then open a new session and pass a video. The Skill runs the same package you installed, so upgrading is one pip command.</p>
+
+          <div class="code">
+            <div class="code-label" data-i18n="feature.step1">Install</div>
+            <pre><code id="install-cmd">pip install video-to-skill
+video-to-skill install</code></pre>
+            <button class="copy" type="button" data-copy="install-cmd" data-i18n="copy">Copy</button>
+          </div>
+          <div class="code">
+            <div class="code-label" data-i18n="feature.step2">Run in Claude Code</div>
+            <pre><code id="run-cmd">/video-to-skill https://www.youtube.com/playlist?list=...</code></pre>
+            <button class="copy" type="button" data-copy="run-cmd" data-i18n="copy">Copy</button>
+          </div>
+          <p class="note" data-i18n="feature.note">Requires Python 3.11–3.13 and FFmpeg. In Codex, use <code>$video-to-skill</code>.</p>
+        </div>
+
+        <figure class="trace" aria-label="A tutorial's timestamped steps saved as a local Skill">
+          <div class="trace-card">
+            <div class="trace-head">
+              <span class="trace-title">Bevel Tool — Blender 2.80 Fundamentals</span>
+              <span class="mono">03:31</span>
+            </div>
+            <div class="trace-bar" aria-hidden="true">
+              <i style="left:15.6%"></i><i class="on" style="left:20.9%"></i><i style="left:31.8%"></i>
+            </div>
+            <ol class="trace-lines">
+              <li><time>00:33</time><span data-i18n="trace.s1">Select the tool in the quick tools menu</span></li>
+              <li class="on"><time>00:44</time><span data-i18n="trace.s2">Press <kbd>Control</kbd> <kbd>B</kbd></span></li>
+              <li><time>01:07</time><span data-i18n="trace.s3">Change the width type</span></li>
+            </ol>
+          </div>
+          <div class="trace-arrow" aria-hidden="true"></div>
+          <div class="trace-card trace-saved">
+            <span class="eyebrow" data-i18n="trace.saved">Saved as a Skill</span>
+            <span class="mono">blender-bevel-tool-8e416f5f</span>
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <section class="wrap section" id="ways">
+      <div class="section-head reveal">
+        <h2 data-i18n="ways.title">Two ways in</h2>
+        <p class="serif" data-i18n="ways.sub">Start from material you already have, or from a task you are stuck on.</p>
+      </div>
+      <div class="ways">
+        <article class="way reveal">
+          <p class="eyebrow" data-i18n="ways.a.eyebrow">Course → Skill</p>
+          <h3 data-i18n="ways.a.title">Keep a whole course within reach</h3>
+          <p data-i18n="ways.a.body">Pass a YouTube video or playlist, a Bilibili video or series, any other URL yt-dlp supports, or a local video or audio file. Long or multi-topic material is split into focused Skills that are built in parallel, and an interrupted run resumes from its saved workspace.</p>
+          <ul class="uses">
+            <li><span data-i18n="use.learn">Learn</span><code>/react-performance-course start</code></li>
+            <li><span data-i18n="use.practice">Practice</span><code data-i18n="use.practice.cmd">Give me an exercise and review my answer.</code></li>
+            <li><span data-i18n="use.apply">Apply</span><code data-i18n="use.apply.cmd">Audit this repository using the course's method.</code></li>
+            <li><span data-i18n="use.ref">Reference</span><code data-i18n="use.ref.cmd">What did the course recommend for this failure mode?</code></li>
+          </ul>
+        </article>
+        <article class="way way-shot reveal">
+          <div>
+            <p class="eyebrow" data-i18n="ways.b.eyebrow">Question → Operation</p>
+            <h3 data-i18n="ways.b.title">Learn one operation, right when you need it</h3>
+            <p data-i18n="ways.b.body">Describe the application and what you want to do. Your agent searches YouTube for tutorials with public captions, then saves the relevant steps as an operation card with timestamp links, shortcuts, and up to three video frames. It stays available for later tasks.</p>
+            <a class="link-arrow" href="https://github.com/Lum1104/video-to-skill/blob/main/docs/fast-learning.md" data-i18n="ways.b.link">Operation learning and MCP setup</a>
+          </div>
+          <img src="assets/operation.png" width="632" height="885" loading="lazy" alt="An operation card: Step 02 at 00:44, press Control B, with the original video frame and caption excerpt" data-i18n-alt="ways.b.alt">
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap section split" id="what">
+      <div class="section-head reveal">
+        <h2 data-i18n="what.title">What you get</h2>
+        <p class="serif" data-i18n="what.sub">A portable Skill directory that your agent loads on demand. Only the files the source material justifies are written.</p>
+      </div>
+      <dl class="rows reveal">
+        <div><dt><code>SKILL.md</code></dt><dd data-i18n="what.r1">Concise teaching and interaction instructions, written in the language you ask for.</dd></div>
+        <div><dt><code>chapters/</code> <code>exercises/</code> <code>solutions/</code> <code>playbooks/</code> <code>reference/</code></dt><dd data-i18n="what.r2">The course itself, split into files that are read only when a task calls for them.</dd></div>
+        <div><dt><code>assets/</code></dt><dd data-i18n="what.r3">A small number of verified screenshots, kept only where the visual state matters.</dd></div>
+        <div><dt><code>sources.md</code> <code>source-map.md</code> <code>provenance.json</code></dt><dd data-i18n="what.r4">Timestamped citations, plus an explicit record of any video that was missing or failed.</dd></div>
+      </dl>
+    </section>
+
+    <section class="wrap section split" id="how">
+      <div class="section-head reveal">
+        <h2 data-i18n="how.title">How it works</h2>
+        <p class="serif" data-i18n="how.sub">Five stages take a link to an installed Skill. Each one keeps a record you can inspect.</p>
+        <a class="link-arrow" href="https://github.com/Lum1104/video-to-skill/blob/main/docs/architecture.md" data-i18n="how.link">Read the architecture</a>
+      </div>
+      <ol class="rows steps reveal">
+        <li><span class="num">01</span><h3 data-i18n="how.s1.t">Acquire</h3><p data-i18n="how.s1.b">Resolves playlists and local files, then collects metadata, captions, audio, and analysis video. A failed item is recorded in <code>sources.md</code>; the rest carry on.</p></li>
+        <li><span class="num">02</span><h3 data-i18n="how.s2.t">Analyze</h3><p data-i18n="how.s2.b">Aligns transcripts, chapters, scene changes, and OCR. Your agent inspects contact sheets with its own vision and pulls denser frames only where needed.</p></li>
+        <li><span class="num">03</span><h3 data-i18n="how.s3.t">Decompose</h3><p data-i18n="how.s3.b">Keeps a cohesive video as one Skill. Splits long or multi-topic material into focused Skills with a shared <code>pack-manifest.json</code>.</p></li>
+        <li><span class="num">04</span><h3 data-i18n="how.s4.t">Author</h3><p data-i18n="how.s4.b">Plans a curriculum for each Skill, writes Markdown grounded in the evidence, and selects only the visuals that teach something.</p></li>
+        <li><span class="num">05</span><h3 data-i18n="how.s5.t">Review and install</h3><p data-i18n="how.s5.b">An independent critic reviews each Skill, with up to two repair cycles. Structure and safety are validated before install, and an existing different Skill is never silently overwritten.</p></li>
+      </ol>
+    </section>
+
+    <section class="wrap section" id="measured">
+      <div class="section-head reveal">
+        <h2 data-i18n="m.title">Measured on a real tutorial</h2>
+        <p class="serif" data-i18n="m.sub">One recorded run, published with its receipt.</p>
+      </div>
+      <div class="stats reveal">
+        <div class="stat">
+          <p class="eyebrow" data-i18n="m.a.label">First extraction</p>
+          <p class="figure">17.8<small>s</small></p>
+          <p data-i18n="m.a.body">Search, candidate inspection, caption download, and excerpt extraction, starting from an empty cache.</p>
+        </div>
+        <div class="stat">
+          <p class="eyebrow" data-i18n="m.b.label">Reading it again locally</p>
+          <p class="figure">10.3<small>ms</small></p>
+          <p data-i18n="m.b.body">Median of 50 in-process reads of the saved operation. 1.14 s when starting the command is included.</p>
+        </div>
+      </div>
+      <p class="note reveal" data-i18n="m.note">Measured on “Bevel Tool — Blender 2.80 Fundamentals” by Blender. Timings exclude the subagent's authoring step, and frame capture took a further 17.7 s. A successful run is not a latency guarantee. <a href="https://github.com/Lum1104/video-to-skill/blob/main/docs/promo/measurement.json">Measurement record</a></p>
+    </section>
+
+    <section class="wrap section" id="privacy">
+      <div class="section-head reveal">
+        <h2 data-i18n="p.title">Privacy and access</h2>
+      </div>
+      <div class="cards">
+        <article class="card reveal">
+          <h3 data-i18n="p.a.t">Your workspace stays local</h3>
+          <p data-i18n="p.a.b">Raw media, transcripts, frames, cookies, and the workspace database are excluded from every generated Skill.</p>
+        </article>
+        <article class="card reveal">
+          <h3 data-i18n="p.b.t">Native vision first</h3>
+          <p data-i18n="p.b.b">Frames stay with the agent you are already using. Hosted vision providers are opt-in.</p>
+        </article>
+        <article class="card reveal">
+          <h3 data-i18n="p.c.t">Authorized access only</h3>
+          <p data-i18n="p.c.b">It does not bypass DRM or paywalls. Optional cookies are snapshotted privately and deleted on exit. You are responsible for permission to process and share source material.</p>
+        </article>
+      </div>
+      <a class="link-arrow reveal" href="https://github.com/Lum1104/video-to-skill/blob/main/docs/security.md" data-i18n="p.link">Read the security model</a>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div class="footer-mission">
+        <a class="brand" href="#top" aria-label="video-to-skill">
+        <span class="brand-v" aria-hidden="true">vide<i class="brand-o"></i></span><span class="brand-ff" aria-hidden="true"><i></i><i></i></span><span class="brand-s" aria-hidden="true">skill</span>
+      </a>
+        <p class="serif" data-i18n="f.mission">What you watched once should stay usable. video-to-skill is open source and built to keep the evidence attached.</p>
+        <a class="btn btn-light" href="#install" data-i18n="hero.install">Install</a>
+      </div>
+      <nav class="footer-cols" aria-label="Footer">
+        <div>
+          <h4 data-i18n="f.docs">Documentation</h4>
+          <a href="https://github.com/Lum1104/video-to-skill/blob/main/docs/fast-learning.md" data-i18n="f.d1">Operation learning and MCP</a>
+          <a href="https://github.com/Lum1104/video-to-skill/blob/main/docs/generated-skill-v2.md" data-i18n="f.d2">Generated Skill design</a>
+          <a href="https://github.com/Lum1104/video-to-skill/blob/main/docs/architecture.md" data-i18n="f.d3">Architecture</a>
+          <a href="https://github.com/Lum1104/video-to-skill/blob/main/docs/providers.md" data-i18n="f.d4">Providers</a>
+          <a href="https://github.com/Lum1104/video-to-skill/blob/main/docs/security.md" data-i18n="f.d5">Security model</a>
+        </div>
+        <div>
+          <h4 data-i18n="f.project">Project</h4>
+          <a href="https://github.com/Lum1104/video-to-skill">GitHub</a>
+          <a href="https://github.com/Lum1104/ambitious-ai-startup-playbook" data-i18n="f.p1">Example Skill</a>
+          <a href="https://github.com/Lum1104/video-to-skill/blob/main/CONTRIBUTING.md" data-i18n="f.p2">Contributing</a>
+          <a href="https://github.com/Lum1104/video-to-skill/blob/main/docs/development.md" data-i18n="f.p3">Development guide</a>
+          <a href="https://github.com/Lum1104/video-to-skill/blob/main/LICENSE" data-i18n="f.p4">MIT License</a>
+        </div>
+      </nav>
+    </div>
+    <div class="wrap footer-base">
+      <span>© 2026 video-to-skill contributors</span>
+      <span data-i18n="f.credit">Inspired by <a href="https://github.com/virgiliojr94/book-to-skill">book-to-skill</a> and <a href="https://github.com/obra/Youtube2Webpage">Youtube2Webpage</a>.</span>
+    </div>
+  </footer>
+</body>
+</html>

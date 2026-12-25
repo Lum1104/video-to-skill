@@ -108,6 +108,16 @@ class FastLearner:
         if cached is not None:
             original_id = cached["lesson_id"]
             lesson = self.store.current_lesson(original_id)
+            imported = self.search.imported_captions(lesson.tutorial)
+            if imported is not None:
+                cues = select_evidence(query, lesson.tutorial, imported)
+                if cues != lesson.cues:
+                    evidence = self.compile(query, lesson.tutorial, cues, None, mode="pending")
+                    updated = self.store.current_lesson(evidence.id)
+                    self.store.replace_requests(original_id, updated.id)
+                    if original_id != lesson.id:
+                        self.store.replace_requests(lesson.id, updated.id)
+                    return updated, False
             if original_id != lesson.id:
                 self.store.replace_requests(original_id, lesson.id)
             return lesson, True
@@ -186,6 +196,7 @@ class FastLearner:
                 "lesson_id": lesson.id,
                 "lesson": lesson.model_dump(mode="json"),
                 "cache_hit": cache_hit,
+                "warnings": self.search.warnings,
                 "actions": [],
             }
         task_path = self.store.path("tasks", lesson.id, "")
@@ -246,6 +257,7 @@ class FastLearner:
             "status": "actions-required",
             "lesson_id": lesson.id,
             "cache_hit": cache_hit,
+            "warnings": self.search.warnings,
             "actions": [action.model_dump(mode="json")],
             "instructions": (
                 "Use the host's native subagent tool to dispatch the operation-author. "

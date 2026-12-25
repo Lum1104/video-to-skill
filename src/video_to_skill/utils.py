@@ -72,6 +72,12 @@ def redact(text: str) -> str:
     return _SECRET_RE.sub(r"\1\2<redacted>", text)
 
 
+def javascript_runtime() -> str | None:
+    """Name the JavaScript runtime yt-dlp can use for YouTube; it enables only Deno itself."""
+
+    return next((name for name in ("deno", "node") if shutil.which(name)), None)
+
+
 def require_program(program: str) -> str:
     resolved = shutil.which(program)
     if not resolved:

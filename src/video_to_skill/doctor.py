@@ -9,6 +9,7 @@ import sys
 from dataclasses import dataclass
 
 from video_to_skill.config import Settings
+from video_to_skill.utils import javascript_runtime
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,18 @@ def run_diagnostics(settings: Settings) -> list[Diagnostic]:
                 required=required,
             )
         )
+    runtime = javascript_runtime()
+    diagnostics.append(
+        Diagnostic(
+            "javascript runtime",
+            "ok" if runtime else "warning",
+            (
+                f"{runtime} at {shutil.which(runtime)}"
+                if runtime
+                else "YouTube sources need Deno 2.3+ or Node.js 22+ on PATH"
+            ),
+        )
+    )
     for capability, module, extra in (
         ("local ASR", "faster_whisper", "asr"),
         ("local OCR", "rapidocr", "ocr"),
@@ -54,7 +67,7 @@ def run_diagnostics(settings: Settings) -> list[Diagnostic]:
                 (
                     f"module '{module}' available"
                     if available
-                    else f"install `video-to-skill[{extra}]`"
+                    else f"run `video-to-skill ensure-capability {extra}`"
                 ),
             )
         )

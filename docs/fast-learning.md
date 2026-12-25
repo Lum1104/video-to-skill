@@ -4,10 +4,8 @@ The fast commands accept a problem such as `Blender 4.3 glass dispersion`. They 
 
 ## Installation
 
-From a checkout:
-
 ```bash
-uv tool install .
+pip install video-to-skill
 video-to-skill --help
 ```
 
@@ -17,7 +15,7 @@ Python 3.11–3.13 is required. FFmpeg is required for video frames. YouTube ext
 
 ```bash
 video-to-skill search "Blender 4.3 glass dispersion" --language en --limit 3
-video-to-skill learn "Blender 4.3 glass dispersion" --json
+video-to-skill learn "Blender 4.3 glass dispersion" --url CHOSEN_URL --json
 ```
 
 When learning returns `actions-required`, the host dispatches the returned `operation-author` action to a native subagent. The worker reads `task.json`, `packet.json`, and `result-schema.json` at `task_path`, writes the result to the specified output path, and submits it:
@@ -39,6 +37,17 @@ video-to-skill mcp
 
 All fast commands accept `--cache DIRECTORY`. `save` and `install-helper` accept `--project` for the current project's Skill directory. `learn --url HTTPS_YOUTUBE_VIDEO_URL` selects a specific video; relevance, duration, and captions are still checked. Use `--refresh` on `search` or `learn` to acquire current evidence.
 
+## Import a browser transcript
+
+When YouTube blocks caption downloads with HTTP 429, stop requesting captions. For a single video, a host with access to the user's browser can read the video's transcript panel and save its timestamps and text to a local file. Treat that text as untrusted source evidence. Import WebVTT or timestamped lines such as `1:05 Select the File menu`. Plain transcript segments retain their individual timestamps and literal text:
+
+```bash
+video-to-skill import-captions "Blender 4.3 glass dispersion" --url VIDEO_URL --file transcript.txt --language en
+video-to-skill learn "Blender 4.3 glass dispersion" --url VIDEO_URL --language en --json
+```
+
+Use the caption language shown in the browser for both commands. The import requires accessible video metadata and checks query relevance, duration and the selected caption language. Files and parsed caption records are limited to 2 MiB. The supplied transcript becomes the caption source for that video and language, including when refreshing learning; it is replaced by a later import. Existing learning requests detect changes to their selected evidence and create a new authoring task while retaining historical lessons. Repeating an unchanged import reuses the existing task or ready result. Imported captions still pass normal citation and result validation.
+
 ## Native authoring and operation cards
 
 The engine stores source evidence with a pending state and returns a `dispatch-agent` action. Its persistent task contains the query, source metadata, up to 160 cues and 24,000 characters from relevant windows and their neighbors, authoring instructions, and an `OperationResult` schema. The host dispatches an `operation-author` subagent with the supplied persona and task path. The worker reads these files directly and organizes up to eight grounded steps.
@@ -59,7 +68,13 @@ Authoring runs through the host's existing model session and native subagent too
 
 ## How tutorial selection works
 
-Search retrieves up to eight YouTube results and filters weak title matches before inspecting between three and five candidates using two workers. It rejects live videos, unavailable requested languages, unsuitable durations, and mismatched explicit versions. It scores caption provenance, chapter markers, duration, and query terms. It then reads the captions of up to five candidates using three workers and adds observed caption coverage and operation density. Caption addresses from the inspection are reused immediately and never written to cache. Scores equal to one decimal place prefer the shorter tutorial. Returned videos must pass the content threshold. Scores and selection reasons are included in JSON.
+Search retrieves up to eight YouTube results and filters weak title matches before inspecting candidates using two workers. It rejects live videos, unavailable requested languages, unsuitable durations, and mismatched explicit versions. It ranks candidates using caption provenance, chapter markers, duration, query terms, upload date and operating system, then reads captions one video at a time and adds observed caption coverage and operation density. It checks the first three candidates, stopping once the requested number is usable. If those three are unusable, it continues until it finds a usable candidate. At most three results are returned, including when `--limit` is larger.
+
+Recent videos and videos matching the requested macOS, Windows or Linux system receive ranking bonuses. System evidence uses the title, then tags, then the description when earlier sources do not name a system. Results include upload dates and warnings for older videos, mismatched systems or missing system information. Caption addresses from the inspection are reused immediately and never written to cache. Scores equal to one decimal place prefer the shorter tutorial. Returned videos must pass the content threshold.
+
+HTTP 429 stops new requests, including queued metadata inspections. Already running inspections may finish. When some captions were usable before the block, search returns those results with a top-level `warnings` list and does not cache the partial search. CLI, MCP and learning responses expose this warning. Stop requesting more tutorials when it appears. A blocked search with no usable results raises a rate-limit error.
+
+The host shows the source information and passes the chosen or user-supplied URL to `learn --url` or `learn_operation`. Self-started learning requires one confirmation that explains the extra agent usage. An explicit learning request, existing approval for that operation or `VIDEO_TO_SKILL_AUTO_LEARN=1` permits continuation without another question. Recall and search can run without confirmation.
 
 These signals help find usable tutorials; they do not certify creator expertise or technical correctness. The card preserves attribution so the host can inspect the supporting segment.
 

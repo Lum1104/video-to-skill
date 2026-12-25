@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import shutil
 import tempfile
 from pathlib import Path
 
+from video_to_skill.errors import ProcessingError
 from video_to_skill.fast_store import FastStore
 from video_to_skill.installation import install_generated_skill, install_generator_skill
 
@@ -15,7 +17,13 @@ description: Use when unfamiliar software, a new tool, a confusing interface, an
 
 1. Identify the application, version, operating system, and exact blocked operation.
 2. Call `recall_skills` first. It returns ready operations; check their applicability.
-3. If more evidence is needed, call `learn_operation` with that precise problem.
+3. If more evidence is needed, use the user's video URL when supplied. Otherwise call
+   `search_tutorials` and show each candidate's title, channel, upload date, operating system
+   and warnings. Before learning, check whether the user requested or already approved
+   learning for this operation, or `VIDEO_TO_SKILL_AUTO_LEARN` is `1`. Otherwise ask once in
+   the user's language, naming the operation and explaining the extra agent usage. Continue
+   without learning unless they explicitly agree. Then call `learn_operation` with the precise
+   problem and the chosen video's `url`; authorization covers this operation's continuation.
 4. For `actions-required`, use the host's native subagent tool to dispatch every action.
    Use its persona_hint and task_path. Have the worker read task.json, packet.json, and
    result-schema.json, organize the evidence, and write the complete result to result_path.
@@ -41,7 +49,8 @@ When MCP is unavailable, resolve this Skill's directory and use the sibling gene
 ```bash
 V2S_ENGINE="$SKILL_DIR/../video-to-skill/scripts/video-to-skill"
 "$V2S_ENGINE" recall "APPLICATION VERSION OPERATION"
-"$V2S_ENGINE" learn "APPLICATION VERSION OPERATION" --json
+"$V2S_ENGINE" search "APPLICATION VERSION OPERATION"
+"$V2S_ENGINE" learn "APPLICATION VERSION OPERATION" --url CHOSEN_URL --json
 "$V2S_ENGINE" submit-operation LESSON_ID TASK_PATH/output/result.json --cache CACHE
 "$V2S_ENGINE" save READY_LESSON_ID --host codex --cache CACHE
 ```
@@ -62,3 +71,24 @@ def install_helper_skill(store: FastStore, root: Path) -> tuple[Path, str]:
         source = Path(temporary) / "learn-software-operation"
         store.workspace.write_file_bytes(source / "SKILL.md", HELPER.encode())
         return install_generated_skill(source, root)
+
+
+def uninstall_helper_skill(root: Path) -> tuple[Path, str]:
+    """Remove the helper Skill when it is the unmodified one installed above."""
+
+    target = root.expanduser().resolve() / "learn-software-operation"
+    skill = target / "SKILL.md"
+    if not target.exists() and not target.is_symlink():
+        return target, "absent"
+    try:
+        unmodified = (
+            not target.is_symlink()
+            and [path.name for path in target.iterdir()] == ["SKILL.md"]
+            and skill.read_text(encoding="utf-8") == HELPER
+        )
+        if not unmodified:
+            return target, "skipped"
+        shutil.rmtree(target)
+    except (OSError, UnicodeError) as exc:
+        raise ProcessingError(f"Could not remove helper Skill at {target}: {exc}") from exc
+    return target, "removed"

@@ -18,8 +18,8 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from video_to_skill.cli import app
-from video_to_skill.errors import ProcessingError
-from video_to_skill.fast_helper import install_helper_skill
+from video_to_skill.errors import ProcessingError, RateLimitedError
+from video_to_skill.fast_helper import install_helper_skill, uninstall_helper_skill
 from video_to_skill.fast_learn import FastLearner, select_evidence
 from video_to_skill.fast_models import (
     Claim,
@@ -49,6 +49,7 @@ from video_to_skill.tutorial_search import (
     candidate_result,
     caption_score,
     caption_url,
+    parse_transcript,
     parse_vtt,
     rank_metadata,
 )
@@ -818,6 +819,13 @@ def test_helper_installs_executable_runtime(store: FastStore, tmp_path: Path) ->
     assert (root / "video-to-skill" / "scripts" / "video-to-skill").is_file()
     assert install_helper_skill(store, root) == (path, "unchanged")
 
+    assert uninstall_helper_skill(root) == (path, "removed")
+    assert uninstall_helper_skill(root) == (path, "absent")
+    path, _ = install_helper_skill(store, root)
+    (path / "SKILL.md").write_text("edited by the user", encoding="utf-8")
+    assert uninstall_helper_skill(root) == (path, "skipped")
+    assert (path / "SKILL.md").is_file()
+
 
 def test_real_mcp_stdio_search_recall_learn_save_and_errors(
     store: FastStore, lesson: Lesson, tmp_path: Path
@@ -1120,3 +1128,118 @@ def test_standalone_provider_options_are_unavailable(store: FastStore) -> None:
         )
         assert result.exit_code == 2
         assert "No such option" in result.output
+
+
+def test_ranking_prefers_recent_videos_for_the_requested_system() -> None:
+    from datetime import date, timedelta
+
+    from video_to_skill.tutorial_search import preference
+
+    def candidate(title: str, days: int) -> Tutorial:
+        raw = {
+            "id": "abcdefghijk",
+            "title": title,
+            "duration": 120,
+            "upload_date": (date.today() - timedelta(days=days)).strftime("%Y%m%d"),
+            "subtitles": {"en": [{"ext": "vtt"}]},
+        }
+        result = rank_metadata("OBS macOS noise filter", raw, "en")
+        assert result is not None
+        return result
+
+    new_mac = candidate("OBS noise filter on macOS", 30)
+    old_windows = candidate("OBS noise filter on Windows", 2000)
+    query = "OBS macOS noise filter"
+    assert preference(query, new_mac) == 30
+    assert preference(query, old_windows) == -20
+    assert any(reason.startswith("Warning: older") for reason in old_windows.reasons)
+    assert any(reason.startswith("Warning: made for Windows") for reason in old_windows.reasons)
+
+
+def _fake_search(monkeypatch: pytest.MonkeyPatch, captions: object) -> None:
+    ids = [f"video{index}abcde" for index in range(6)]
+    listing = {"entries": [{"id": video_id, "title": "Blender glass"} for video_id in ids]}
+    monkeypatch.setattr(
+        "video_to_skill.tutorial_search.ytdlp", lambda *args, **kwargs: json.dumps(listing)
+    )
+    monkeypatch.setattr(
+        TutorialSearch,
+        "_metadata",
+        lambda self, url: {
+            "id": url.rsplit("=", 1)[1],
+            "title": "Blender glass",
+            "duration": 120,
+            "subtitles": {"en": [{"ext": "vtt"}]},
+        },
+    )
+    monkeypatch.setattr(
+        "video_to_skill.tutorial_search.caption_url", lambda *args: "https://example.invalid"
+    )
+    monkeypatch.setattr(TutorialSearch, "captions", captions)
+
+
+def test_search_fetches_captions_only_for_the_best_candidates(
+    store: FastStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetched: list[str] = []
+
+    def captions(self: TutorialSearch, item: Tutorial, *, refresh: bool = False) -> object:
+        fetched.append(item.video_id)
+        return parse_vtt(CAPTIONS, 60)
+
+    _fake_search(monkeypatch, captions)
+    results, _ = TutorialSearch(store).search("Blender glass", limit=5)
+    assert len(results) == len(fetched) == 3
+
+
+def test_search_stops_at_the_first_rate_limit(
+    store: FastStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetched: list[str] = []
+
+    def captions(self: TutorialSearch, item: Tutorial, *, refresh: bool = False) -> object:
+        fetched.append(item.video_id)
+        raise RateLimitedError("HTTP 429")
+
+    _fake_search(monkeypatch, captions)
+    with pytest.raises(RateLimitedError):
+        TutorialSearch(store).search("Blender glass")
+    assert len(fetched) == 1
+
+
+def test_import_browser_transcript_without_caption_download(
+    store: FastStore, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        TutorialSearch,
+        "_metadata",
+        lambda self, url: {
+            "id": "abcdefghijk",
+            "title": "Blender glass",
+            "duration": 30,
+            "subtitles": {"en": [{"ext": "vtt", "url": "https://example.invalid"}]},
+        },
+    )
+    monkeypatch.setattr(
+        "video_to_skill.tutorial_search.caption_url", lambda *args: "https://example.invalid"
+    )
+    url = "https://www.youtube.com/watch?v=abcdefghijk"
+    file = tmp_path / "transcript.txt"
+    file.write_text("0:00\n0 Sekunden\nOpen the File menu\n0:12 select New\n", encoding="utf-8")
+    result = CliRunner().invoke(
+        app,
+        [
+            "import-captions",
+            "Blender glass",
+            *("--url", url),
+            *("--file", str(file)),
+            *("--cache", str(store.root)),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    search = TutorialSearch(store)
+    cues = search.captions(search.inspect("Blender glass", url, "auto"))
+    assert [(cue.start, cue.end) for cue in cues] == [(0, 12), (12, 30)]
+    assert cues[0].text == "Open the File menu"
+    with pytest.raises(ProcessingError):
+        parse_transcript("no timestamps here", 30)
