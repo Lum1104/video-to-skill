@@ -220,7 +220,7 @@ def test_platform_search_caches_are_isolated(tmp_path: Path) -> None:
 
 def test_cli_exposes_platform_and_explicit_asr_configuration() -> None:
     for command in ("search", "learn"):
-        result = CliRunner().invoke(app, [command, "--help"])
+        result = CliRunner().invoke(app, [command, "--help"], env={"NO_COLOR": "1", "TERM": "dumb"})
         assert result.exit_code == 0
         assert "--source-platform" in result.stdout
         assert "--asr-provider" in result.stdout
@@ -231,11 +231,11 @@ def test_mcp_exposes_platform_and_explicit_asr_configuration(tmp_path: Path) -> 
     server = create_server(FastStore(tmp_path / "fast"))
     tools = asyncio.run(server.list_tools())
     for tool in tools:
+        properties = tool.inputSchema["properties"]
+        assert "config" not in properties
         if tool.name in {"search_tutorials", "learn_operation"}:
-            properties = tool.inputSchema["properties"]
             assert properties["source_platform"]["enum"] == ["youtube", "bilibili"]
             assert "asr_provider" in properties
-            assert "config" in properties
 
 
 def test_cached_media_validation_enforces_scope_and_current_limit(tmp_path: Path) -> None:
@@ -378,3 +378,88 @@ def test_same_caption_text_preserves_imported_origin_after_cache_replacement(
     assert hit and cached == replacement
     assert learner.search.captions(cached.tutorial) == cues
     assert store.lesson(original.id).tutorial.caption_origin == "auto-caption"
+
+
+def test_terms_preserves_non_latin_scripts_and_single_char_cjk() -> None:
+    assert terms("настройка материала") == {"настройка", "материала"}
+    assert terms("Überblenden réglage") == {"überblenden", "réglage"}
+    assert {"ブレンダー", "ガラス"} <= terms("ブレンダー ガラス")
+    assert {"블렌더", "유리"} <= terms("블렌더 유리")
+    assert terms("怎么画") == {"画"}
+
+
+def test_chinese_tokenizer_uses_cache_outside_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from video_to_skill.tutorial_search import chinese_tokenizer
+
+    monkeypatch.chdir(tmp_path)
+    chinese_tokenizer.cache_clear()
+    try:
+        tokenizer = chinese_tokenizer()
+        assert not Path(tokenizer.tmp_dir).is_relative_to(tmp_path)
+        assert not (tmp_path / ".video-to-skill").exists()
+    finally:
+        chinese_tokenizer.cache_clear()
+
+
+def test_bilibili_search_skips_invalid_entries_and_uncaptioned_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from video_to_skill import tutorial_search as search_module
+    from video_to_skill.errors import SourceError
+
+    store = FastStore(tmp_path / "fast")
+    first = SourceDescriptor(
+        id="bilibili-cid101",
+        platform=SourcePlatform.BILIBILI,
+        locator="https://www.bilibili.com/video/BV1vL411G7N7?p=1",
+        title="Blender 玻璃材质操作教程",
+        creator="A",
+        duration=120,
+        metadata={"avid": "BV1vL411G7N7", "cid": 101, "page": 1},
+    )
+    second = SourceDescriptor(
+        id="bilibili-cid202",
+        platform=SourcePlatform.BILIBILI,
+        locator="https://www.bilibili.com/video/BV1qW411b7tz?p=1",
+        title="Blender 玻璃材质设置",
+        creator="B",
+        duration=120,
+        metadata={"avid": "BV1qW411b7tz", "cid": 202, "page": 1},
+    )
+    monkeypatch.setattr(
+        search_module,
+        "bilibili_search_metadata",
+        lambda _query: {
+            "entries": [
+                {"url": "https://www.bilibili.com/bangumi/play/ep1", "title": "番剧"},
+                {"url": first.locator, "title": first.title},
+                {"url": second.locator, "title": second.title},
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        search_module.BilibiliSourceAdapter,
+        "inspect",
+        lambda _self, url, _settings, batch=False: [first if "BV1vL411G7N7" in url else second],
+    )
+
+    searcher = TutorialSearch(store)
+
+    def fake_captions(candidate: Tutorial, *, refresh: bool = False) -> list[Cue]:
+        del refresh
+        if candidate.cid == 101:
+            raise SourceError(
+                "Bilibili returned no adequate speech subtitles for this authorized account."
+            )
+        candidate.caption_origin = "manual-caption"
+        return [
+            Cue(id="cue-1", start=0, end=60, text="点击新建材质并选择玻璃着色器调整粗糙度设置。"),
+            Cue(id="cue-2", start=60, end=120, text="打开渲染预览并切换光照检查透明反射效果。"),
+        ]
+
+    monkeypatch.setattr(searcher, "captions", fake_captions)
+    results, hit = searcher.search("Blender 玻璃材质", source_platform="bilibili", language="zh")
+    assert not hit
+    assert [item.cid for item in results] == [202]

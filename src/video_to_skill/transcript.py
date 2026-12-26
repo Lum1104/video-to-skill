@@ -61,26 +61,30 @@ def parse_caption(
     origin: TranscriptOrigin,
     duration: float | None = None,
 ) -> list[TranscriptSegment]:
-    content = path.read_text(encoding="utf-8-sig")
-    if path.suffix.casefold() == ".srt":
-        captions = [
-            (caption.start.total_seconds(), caption.end.total_seconds(), caption.content)
-            for caption in srt.parse(content)
-        ]
-    elif path.suffix.casefold() == ".vtt":
-        captions = [
-            (
-                caption.start_time.in_milliseconds() / 1000,
-                caption.end_time.in_milliseconds() / 1000,
-                caption.text,
-            )
-            for caption in webvtt.from_buffer(io.StringIO(content), strict=True).captions
-        ]
-    else:
-        raise ProcessingError(f"Unsupported caption format: {path.suffix}")
+    strict = duration is not None
+    try:
+        content = path.read_text(encoding="utf-8-sig", errors="strict" if strict else "replace")
+        if path.suffix.casefold() == ".srt":
+            captions = [
+                (caption.start.total_seconds(), caption.end.total_seconds(), caption.content)
+                for caption in srt.parse(content)
+            ]
+        elif path.suffix.casefold() == ".vtt":
+            captions = [
+                (
+                    caption.start_time.in_milliseconds() / 1000,
+                    caption.end_time.in_milliseconds() / 1000,
+                    caption.text,
+                )
+                for caption in webvtt.from_buffer(io.StringIO(content), strict=strict).captions
+            ]
+        else:
+            raise ProcessingError(f"Unsupported caption format: {path.suffix}")
+    except (srt.SRTParseError, webvtt.errors.WebVTTError, UnicodeDecodeError) as exc:
+        raise ProcessingError(f"Malformed caption file {path.name}: {exc}") from exc
     raw: list[TranscriptSegment] = []
     for start, end, content_text in captions:
-        if start < 0 or end <= start:
+        if start < 0 or (strict and end <= start) or end < start:
             raise ProcessingError("Caption timestamps must be nonnegative and increasing")
         if duration is not None:
             if start >= duration or end > duration + 5:

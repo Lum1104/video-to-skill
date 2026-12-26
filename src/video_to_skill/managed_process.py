@@ -87,7 +87,7 @@ if sys.platform == "win32":
             self.stdout: TextIO | None = None
             self._returncode: int | None = None
             self._process_handle: int | None = None
-            self._job: Any = cast(Any, win32job).CreateJobObject(None, None)
+            self._job: Any = cast(Any, win32job).CreateJobObject(None, "")
             started = False
             try:
                 limits = win32job.QueryInformationJobObject(

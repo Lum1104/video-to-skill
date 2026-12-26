@@ -13,7 +13,7 @@ video-to-skill ensure-capability bilibili
 video-to-skill doctor
 ```
 
-运行环境固定到 yutto 提交 `704f245fad7bcafcc4d8284ee9691c4c0806485e`。安装会构建该提交，需要 Rust 工具链和平台 C/C++ 编译器。yutto 安装在独立 Python 环境，不会修改引擎的依赖版本。`VIDEO_TO_SKILL_YUTTO_ROOT` 可以指定安装目录；安装日志和构建临时文件保存在当前目录的 `.video-to-skill/runtime-install/`。
+运行环境固定到 yutto 提交 `704f245fad7bcafcc4d8284ee9691c4c0806485e`。安装会构建该提交，需要 Rust 工具链和平台 C/C++ 编译器。yutto 安装在独立 Python 环境，不会修改引擎的依赖版本。`VIDEO_TO_SKILL_YUTTO_ROOT` 可以指定安装目录；安装日志和构建临时文件保存在运行环境缓存目录中，安装成功后清理构建临时目录。
 
 yutto 的服务接口目前属于实验性接口。升级必须修改固定提交，并重新通过本页的协议检查、回归检查和真实平台验收。引擎不会自动跟随上游主分支，也不会在采集失败后切换下载器。
 

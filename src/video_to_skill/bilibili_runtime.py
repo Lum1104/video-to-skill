@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -38,15 +39,22 @@ def _python(directory: Path) -> Path:
     return directory / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
 
 
-def yutto_ready() -> bool:
-    directory = runtime_directory()
-    executable = _python(directory)
-    receipt = directory / "video-to-skill-runtime.json"
+def yutto_runtime_issue(directory: Path | None = None) -> str | None:
+    """Return None when ready, 'missing' when absent, or an error detail when broken."""
+
+    target = directory or runtime_directory()
+    executable = _python(target)
+    receipt = target / "video-to-skill-runtime.json"
+    if not target.exists():
+        return "missing"
     if not executable.is_file() or not receipt.is_file():
-        return False
-    record = json.loads(receipt.read_text(encoding="utf-8"))
+        return f"Incomplete yutto installation at {target}"
+    try:
+        record = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return f"Unreadable yutto installation record: {receipt}"
     if record != {"revision": YUTTO_REVISION, "source": YUTTO_SOURCE}:
-        raise DependencyError(f"Unexpected yutto installation record: {receipt}")
+        return f"Unexpected yutto installation record: {receipt}"
     probe = subprocess.run(
         [
             str(executable),
@@ -66,17 +74,25 @@ def yutto_ready() -> bool:
         check=False,
     )
     if probe.returncode:
-        raise DependencyError(f"Pinned yutto runtime failed its import/origin check: {directory}")
-    return True
+        return f"Pinned yutto runtime failed its import/origin check: {target}"
+    return None
+
+
+def yutto_ready() -> bool:
+    return yutto_runtime_issue() is None
 
 
 def yutto_command() -> tuple[str, ...]:
-    if not yutto_ready():
+    directory = runtime_directory()
+    issue = yutto_runtime_issue(directory)
+    if issue == "missing":
         raise DependencyError(
             "Bilibili requires its pinned local runtime. "
             "Run `video-to-skill ensure-capability bilibili`."
         )
-    return (str(_python(runtime_directory())), "-I", "-u", "-X", "utf8", "-m", "yutto")
+    if issue is not None:
+        raise DependencyError(f"{issue}. Run `video-to-skill ensure-capability bilibili`.")
+    return (str(_python(directory)), "-I", "-u", "-X", "utf8", "-m", "yutto")
 
 
 def _install_command(command: list[str], environment: dict[str, str], log: Path) -> None:
@@ -101,9 +117,11 @@ def install_yutto() -> str:
     directory = runtime_directory()
     directory.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(str(directory.parent / f"{directory.name}.lock"), timeout=INSTALL_TIMEOUT):
-        if yutto_ready():
+        if yutto_runtime_issue(directory) is None:
             return "ready"
-        temporary = Path.cwd() / ".video-to-skill" / "runtime-install"
+        if directory.exists():
+            shutil.rmtree(directory)
+        temporary = directory.parent / f".install-{directory.name}"
         temporary.mkdir(parents=True, exist_ok=True)
         environment = {
             **os.environ,
@@ -113,7 +131,7 @@ def install_yutto() -> str:
             "PIP_CACHE_DIR": str(temporary / "pip-cache"),
             "CARGO_TARGET_DIR": str(temporary / "cargo-target"),
         }
-        log = temporary / "yutto-install.log"
+        log = directory.parent / f"{directory.name}-install.log"
         _install_command([sys.executable, "-I", "-m", "venv", str(directory)], environment, log)
         _install_command(
             [
@@ -134,5 +152,8 @@ def install_yutto() -> str:
             json.dumps({"revision": YUTTO_REVISION, "source": YUTTO_SOURCE}) + "\n",
             encoding="utf-8",
         )
-        yutto_ready()
+        issue = yutto_runtime_issue(directory)
+        if issue is not None:
+            raise DependencyError(issue)
+        shutil.rmtree(temporary, ignore_errors=True)
     return "installed"

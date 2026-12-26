@@ -247,6 +247,7 @@ def _process_source(
                 caption_paths=materialized.caption_paths,
             )
             acquire_key = _acquisition_key(source, settings, need_media)
+            workspace.update_source(source)
             workspace.complete_stage(source.id, ProcessingStage.ACQUIRE, acquire_key)
         except Exception as exc:
             workspace.fail_stage(source.id, ProcessingStage.ACQUIRE, acquire_key, str(exc))
@@ -290,6 +291,7 @@ def _process_source(
                 caption_paths=materialized.caption_paths,
             )
             acquire_key = _acquisition_key(source, settings, True)
+            workspace.update_source(source)
             workspace.complete_stage(source.id, ProcessingStage.ACQUIRE, acquire_key)
         except Exception as exc:
             workspace.fail_stage(source.id, ProcessingStage.ACQUIRE, acquire_key, str(exc))
@@ -637,67 +639,70 @@ def _extract_sources_authenticated(
         workspace.save_analysis_depth_contract(analysis_depth)
     failures: dict[str, str] = {}
     stop_signal = _SourceStopSignal()
-    with ThreadPoolExecutor(max_workers=min(settings.max_workers, len(sources))) as executor:
-        futures: dict[Future[None], SourceDescriptor] = {}
-        for source in sources:
-            if stop_signal.event.is_set():
-                break
-            future = executor.submit(
-                _process_source,
-                source,
-                workspace,
-                cookie_settings_for_worker(
-                    effective_source_settings(
-                        settings,
-                        analysis_depth,
-                        source_id=source.id,
+    try:
+        with ThreadPoolExecutor(max_workers=min(settings.max_workers, len(sources))) as executor:
+            futures: dict[Future[None], SourceDescriptor] = {}
+            for source in sources:
+                if stop_signal.event.is_set():
+                    break
+                future = executor.submit(
+                    _process_source,
+                    source,
+                    workspace,
+                    cookie_settings_for_worker(
+                        effective_source_settings(
+                            settings,
+                            analysis_depth,
+                            source_id=source.id,
+                        ),
+                        source.id,
                     ),
-                    source.id,
-                ),
-                registry,
-                progress,
-                analysis_depth,
-                stop_signal,
-            )
-            futures[future] = source
-            stop_signal.register(future, stop_on_error=source.platform == SourcePlatform.BILIBILI)
-        for future in as_completed(futures):
-            source = futures[future]
-            try:
-                future.result()
-            except CancelledError:
-                continue
-            except (VideoToSkillError, OSError, ValueError) as exc:
-                if source.platform == SourcePlatform.BILIBILI:
-                    workspace.set_job_state(JobState.FAILED, failed_sources=[source.id])
-                    raise
-                failures[source.id] = str(exc)
-                _record_warning(
-                    workspace,
-                    code="source-processing-failed",
-                    message=f"'{source.title}' failed: {exc}",
-                    source_id=source.id,
-                    stage=ProcessingStage.COMPLETE,
-                    severity=WarningSeverity.ERROR,
+                    registry,
+                    progress,
+                    analysis_depth,
+                    stop_signal,
                 )
-            except Exception as exc:  # defensive boundary around optional backends
-                if source.platform == SourcePlatform.BILIBILI:
-                    workspace.set_job_state(JobState.FAILED, failed_sources=[source.id])
-                    raise
-                failures[source.id] = f"{type(exc).__name__}: {exc}"
-                _record_warning(
-                    workspace,
-                    code="unexpected-source-failure",
-                    message=f"'{source.title}' failed unexpectedly: {type(exc).__name__}: {exc}",
-                    source_id=source.id,
-                    stage=ProcessingStage.COMPLETE,
-                    severity=WarningSeverity.ERROR,
+                futures[future] = source
+                stop_signal.register(
+                    future, stop_on_error=source.platform == SourcePlatform.BILIBILI
                 )
-
-    workspace.upsert_sources(sources)
-    manifest = workspace.load_manifest()
-    manifest.sources = sources
-    workspace.save_manifest(manifest)
+            for future in as_completed(futures):
+                source = futures[future]
+                try:
+                    future.result()
+                except CancelledError:
+                    continue
+                except (VideoToSkillError, OSError, ValueError) as exc:
+                    if source.platform == SourcePlatform.BILIBILI:
+                        workspace.set_job_state(JobState.FAILED, failed_sources=[source.id])
+                        raise
+                    failures[source.id] = str(exc)
+                    _record_warning(
+                        workspace,
+                        code="source-processing-failed",
+                        message=f"'{source.title}' failed: {exc}",
+                        source_id=source.id,
+                        stage=ProcessingStage.COMPLETE,
+                        severity=WarningSeverity.ERROR,
+                    )
+                except Exception as exc:  # defensive boundary around optional backends
+                    if source.platform == SourcePlatform.BILIBILI:
+                        workspace.set_job_state(JobState.FAILED, failed_sources=[source.id])
+                        raise
+                    failures[source.id] = f"{type(exc).__name__}: {exc}"
+                    _record_warning(
+                        workspace,
+                        code="unexpected-source-failure",
+                        message=f"'{source.title}' failed unexpectedly: {type(exc).__name__}: {exc}",
+                        source_id=source.id,
+                        stage=ProcessingStage.COMPLETE,
+                        severity=WarningSeverity.ERROR,
+                    )
+    finally:
+        workspace.upsert_sources(sources)
+        manifest = workspace.load_manifest()
+        manifest.sources = sources
+        workspace.save_manifest(manifest)
     successful = [
         source
         for source in sources

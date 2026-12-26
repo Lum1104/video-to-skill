@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from typing import Any, Literal
 
+from video_to_skill.authentication import browser_cookie_session
 from video_to_skill.config import Settings
 from video_to_skill.errors import ProcessingError
 from video_to_skill.fast_models import (
@@ -144,16 +145,33 @@ class FastLearner:
             if original_id != lesson.id:
                 self.store.replace_requests(original_id, lesson.id)
             return lesson, True
-        tutorial = (
-            self.search.inspect(query, url, language)
+        probe = (
+            [url]
             if url
-            else self.search.search(
-                query, language=language, limit=3, refresh=refresh, source_platform=source_platform
-            )[0][0]
+            else (["https://www.bilibili.com/"] if source_platform == "bilibili" else [])
         )
-        cues = select_evidence(
-            query, tutorial, self.search.captions(tutorial, refresh=refresh and url is not None)
-        )
+        with browser_cookie_session(self.search.settings, probe) as authenticated:
+            previous_settings = self.search.settings
+            self.search.settings = authenticated
+            try:
+                tutorial = (
+                    self.search.inspect(query, url, language)
+                    if url
+                    else self.search.search(
+                        query,
+                        language=language,
+                        limit=3,
+                        refresh=refresh,
+                        source_platform=source_platform,
+                    )[0][0]
+                )
+                cues = select_evidence(
+                    query,
+                    tutorial,
+                    self.search.captions(tutorial, refresh=refresh and url is not None),
+                )
+            finally:
+                self.search.settings = previous_settings
         evidence = self.compile(query, tutorial, cues, None, mode="pending")
         lesson = self.store.current_lesson(evidence.id)
         self.store.write("requests", request, {"lesson_id": lesson.id})

@@ -122,20 +122,16 @@ def test_cli_passes_configured_or_explicit_language(
 
 @pytest.mark.parametrize("tool_name", ["search_tutorials", "learn_operation"])
 @pytest.mark.parametrize("language", [None, "auto"])
-@pytest.mark.parametrize("config_location", ["server", "tool"])
 def test_mcp_passes_configured_or_explicit_language(
     language_cache: tuple[FastStore, Path, str, dict[str, Lesson]],
     tool_name: str,
     language: str | None,
-    config_location: str,
 ) -> None:
     store, config, query, lessons = language_cache
-    server = create_server(store, config=config if config_location == "server" else None)
+    server = create_server(store, config=config)
     arguments = {"query": query, "source_platform": "bilibili"}
     if language is not None:
         arguments["language"] = language
-    if config_location == "tool":
-        arguments["config"] = str(config)
     payload = asyncio.run(server._tool_manager.call_tool(tool_name, arguments))
     expected = "zh" if language is None else language
     assert payload["cache_hit"]

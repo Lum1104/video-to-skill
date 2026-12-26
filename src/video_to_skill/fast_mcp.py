@@ -23,15 +23,11 @@ def create_server(
     config: Path | None = None,
 ) -> FastMCP[Any]:
     configured = settings if settings is not None else fast_settings(config)
-    server_config = config
 
-    def tool_settings(config: str | None, asr_provider: str | None = None) -> Settings:
-        selected = fast_settings(Path(config), asr_provider) if config else configured
-        if asr_provider is not None:
-            selected = Settings.model_validate(
-                {**selected.model_dump(), "asr_provider": asr_provider}
-            )
-        return selected
+    def tool_settings(asr_provider: str | None = None) -> Settings:
+        if asr_provider is None:
+            return configured
+        return configured.model_copy(update={"asr_provider": asr_provider})
 
     server: FastMCP[Any] = FastMCP(
         "video-to-skill",
@@ -59,10 +55,9 @@ def create_server(
         refresh: bool = False,
         source_platform: Literal["youtube", "bilibili"] = "youtube",
         asr_provider: str | None = None,
-        config: str | None = None,
     ) -> dict[str, Any]:
         """Rank relevant videos using captions, chapters, duration, version and operation density."""
-        searcher = TutorialSearch(store, settings=tool_settings(config, asr_provider))
+        searcher = TutorialSearch(store, settings=tool_settings(asr_provider))
         tutorials, hit = searcher.search(
             query, language=language, limit=limit, refresh=refresh, source_platform=source_platform
         )
@@ -82,13 +77,12 @@ def create_server(
         refresh: bool = False,
         source_platform: Literal["youtube", "bilibili"] = "youtube",
         asr_provider: str | None = None,
-        config: str | None = None,
     ) -> dict[str, Any]:
         """Prepare an operation-author task for a native host subagent, or return a ready cached lesson. Dispatch every returned action and submit the worker result before saving."""
         learner = FastLearner(
             store,
-            settings=tool_settings(config, asr_provider),
-            config=Path(config) if config else server_config,
+            settings=tool_settings(asr_provider),
+            config=config,
         )
         lesson, hit = learner.learn(
             query, language=language, url=url, refresh=refresh, source_platform=source_platform
@@ -134,7 +128,6 @@ def create_server(
         lesson_id: str,
         step: int | None = None,
         cue_id: str | None = None,
-        config: str | None = None,
     ) -> Image:
         """Read a source frame by cue_id during authoring, or by step after the lesson is ready. Step numbers start at one; omit both selectors for the first ready step."""
         path = capture_frame(
@@ -142,7 +135,7 @@ def create_server(
             store.current_lesson(lesson_id),
             step,
             cue_id=cue_id,
-            settings=tool_settings(config),
+            settings=configured,
         )
         return Image(
             data=store.workspace.read_file_bytes(path, max_bytes=8 * 1024 * 1024), format="png"

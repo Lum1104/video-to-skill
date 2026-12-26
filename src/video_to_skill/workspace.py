@@ -2163,6 +2163,16 @@ class Workspace:
                     (source.id, ordinal, source.model_dump_json(), now),
                 )
 
+    def update_source(self, source: SourceDescriptor) -> None:
+        """Persist updated descriptor metadata for an existing source without changing ordinal."""
+
+        now = datetime.now(UTC).isoformat()
+        with self.connect() as connection:
+            connection.execute(
+                "UPDATE sources SET descriptor_json=?, updated_at=? WHERE id=?",
+                (source.model_dump_json(), now, source.id),
+            )
+
     def list_sources(self, *, include_inactive: bool = False) -> list[SourceDescriptor]:
         where = "" if include_inactive else " WHERE active=1"
         with self.connect() as connection:

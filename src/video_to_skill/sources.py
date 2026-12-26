@@ -17,7 +17,12 @@ from typing import Any, Literal
 from urllib.parse import parse_qs, urlparse
 
 from video_to_skill.authentication import bilibili_auth_file, browser_cookie_session
-from video_to_skill.bilibili_backend import BilibiliBackend, BilibiliBackendConfig, BilibiliItem
+from video_to_skill.bilibili_backend import (
+    BilibiliBackend,
+    BilibiliBackendConfig,
+    BilibiliItem,
+    caption_language_matches,
+)
 from video_to_skill.config import Settings
 from video_to_skill.errors import SourceError
 from video_to_skill.models import (
@@ -917,6 +922,79 @@ class BilibiliSourceAdapter(SourceAdapter):
                 )
         return sources
 
+    @staticmethod
+    def _validated_item(source: SourceDescriptor) -> BilibiliItem:
+        item = BilibiliItem.model_validate(source.metadata["bilibili_item"])
+        if item.identity != source.id or item.url != source.locator:
+            raise SourceError("Bilibili source identity does not match its retained metadata")
+        return item
+
+    @staticmethod
+    def _reuse_retained_captions(source: SourceDescriptor, destination: Path) -> list[Path]:
+        paths: list[Path] = []
+        for track in source.captions:
+            if not track.filename or Path(track.filename).name != track.filename:
+                raise SourceError("Bilibili caption metadata has no safe retained filename")
+            path = destination / track.filename
+            if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+                raise SourceError("A retained Bilibili subtitle artifact is missing")
+            paths.append(path)
+        return paths
+
+    @staticmethod
+    def _download_captions(
+        backend: BilibiliBackend,
+        item: BilibiliItem,
+        source: SourceDescriptor,
+        destination: Path,
+        requested_language: str,
+    ) -> list[Path]:
+        subtitles = backend.download(item, mode="subtitle")
+        if subtitles.subtitle_status not in {"available", "unavailable", "login_required"}:
+            raise SourceError("Bilibili backend did not establish subtitle availability")
+        if subtitles.subtitle_status == "available" and not subtitles.artifacts:
+            raise SourceError("Bilibili subtitle artifacts are missing")
+        caption_paths: list[Path] = []
+        tracks: list[CaptionTrack] = []
+        for artifact in subtitles.artifacts:
+            raw_language, language = artifact.raw_language, artifact.language
+            if not raw_language or not language or artifact.automatic is None:
+                raise SourceError("Bilibili subtitle artifact has no verified language or origin")
+            if language.casefold() in {"danmaku", "live-chat", "live_chat"}:
+                raise SourceError("Bilibili timed comments cannot be used as speech subtitles")
+            if not caption_language_matches(raw_language, language, requested_language):
+                continue
+            filename = f"captions.{raw_language}.srt"
+            target = destination / filename
+            if target in caption_paths:
+                raise SourceError("Bilibili returned duplicate subtitle language artifacts")
+            if target.is_symlink():
+                raise SourceError("Bilibili subtitle destination cannot be a symbolic link")
+            shutil.copyfile(artifact.path, target)
+            caption_paths.append(target)
+            tracks.append(
+                CaptionTrack(
+                    language=language,
+                    raw_language=raw_language,
+                    extension="srt",
+                    automatic=artifact.automatic,
+                    name=artifact.name,
+                    filename=filename,
+                )
+            )
+        if subtitles.artifacts and not tracks:
+            available = ", ".join(
+                sorted({artifact.raw_language or "unknown" for artifact in subtitles.artifacts})
+            )
+            raise SourceError(
+                f"Requested caption language {requested_language!r} is unavailable. "
+                f"Available caption languages: {available}"
+            )
+        source.captions = tracks
+        source.metadata["caption_status"] = subtitles.subtitle_status
+        source.metadata["caption_request"] = requested_language
+        return caption_paths
+
     def materialize_media(
         self,
         source: SourceDescriptor,
@@ -927,9 +1005,7 @@ class BilibiliSourceAdapter(SourceAdapter):
     ) -> MaterializedSource:
         destination = destination.expanduser().resolve()
         destination.mkdir(parents=True, exist_ok=True, mode=0o700)
-        item = BilibiliItem.model_validate(source.metadata["bilibili_item"])
-        if item.identity != source.id or item.url != source.locator:
-            raise SourceError("Bilibili source identity does not match its retained metadata")
+        item = self._validated_item(source)
         with self._backend(source.locator, settings, destination / "bilibili") as backend:
             downloaded = backend.download(item, mode=mode)
             media_path = downloaded.media_path
@@ -961,10 +1037,7 @@ class BilibiliSourceAdapter(SourceAdapter):
     ) -> MaterializedSource:
         destination = destination.expanduser().resolve()
         destination.mkdir(parents=True, exist_ok=True, mode=0o700)
-        item = BilibiliItem.model_validate(source.metadata["bilibili_item"])
-        if item.identity != source.id or item.url != source.locator:
-            raise SourceError("Bilibili source identity does not match its retained metadata")
-        caption_paths: list[Path] = []
+        item = self._validated_item(source)
         media_path: Path | None = None
         with self._backend(source.locator, settings, destination / "bilibili") as backend:
             reuse_captions = (
@@ -972,73 +1045,11 @@ class BilibiliSourceAdapter(SourceAdapter):
                 in {"available", "unavailable", "login_required"}
                 and source.metadata.get("caption_request") == settings.language
             )
-            if reuse_captions:
-                for track in source.captions:
-                    if not track.filename or Path(track.filename).name != track.filename:
-                        raise SourceError("Bilibili caption metadata has no safe retained filename")
-                    path = destination / track.filename
-                    if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
-                        raise SourceError("A retained Bilibili subtitle artifact is missing")
-                    caption_paths.append(path)
-            else:
-                subtitles = backend.download(item, mode="subtitle")
-                if subtitles.subtitle_status not in {"available", "unavailable", "login_required"}:
-                    raise SourceError("Bilibili backend did not establish subtitle availability")
-                if subtitles.subtitle_status == "available" and not subtitles.artifacts:
-                    raise SourceError("Bilibili subtitle artifacts are missing")
-                tracks: list[CaptionTrack] = []
-                for artifact in subtitles.artifacts:
-                    raw_language = artifact.raw_language
-                    if not raw_language or not re.fullmatch(r"[A-Za-z0-9-]{2,80}", raw_language):
-                        raise SourceError("Bilibili subtitle artifact has an invalid language code")
-                    language = artifact.language
-                    if not language or artifact.automatic is None:
-                        raise SourceError(
-                            "Bilibili subtitle artifact has no verified language or origin"
-                        )
-                    if language.casefold() in {"danmaku", "live-chat", "live_chat"}:
-                        raise SourceError(
-                            "Bilibili timed comments cannot be used as speech subtitles"
-                        )
-                    if artifact.path.suffix.casefold() != ".srt":
-                        raise SourceError("Bilibili subtitle artifact must use SRT")
-                    if settings.language != "auto" and not (
-                        language.casefold() == settings.language.casefold()
-                        or language.casefold().startswith(f"{settings.language.casefold()}-")
-                        or raw_language.casefold() == settings.language.casefold()
-                    ):
-                        continue
-                    filename = f"captions.{raw_language}.srt"
-                    target = destination / filename
-                    if target in caption_paths:
-                        raise SourceError("Bilibili returned duplicate subtitle language artifacts")
-                    if target.is_symlink():
-                        raise SourceError("Bilibili subtitle destination cannot be a symbolic link")
-                    shutil.copyfile(artifact.path, target)
-                    caption_paths.append(target)
-                    tracks.append(
-                        CaptionTrack(
-                            language=language,
-                            raw_language=raw_language,
-                            extension="srt",
-                            automatic=artifact.automatic,
-                            name=artifact.name,
-                            filename=filename,
-                        )
-                    )
-                if subtitles.artifacts and not tracks:
-                    available = ", ".join(
-                        sorted(
-                            {artifact.raw_language or "unknown" for artifact in subtitles.artifacts}
-                        )
-                    )
-                    raise SourceError(
-                        f"Requested caption language {settings.language!r} is unavailable. "
-                        f"Available caption languages: {available}"
-                    )
-                source.captions = tracks
-                source.metadata["caption_status"] = subtitles.subtitle_status
-                source.metadata["caption_request"] = settings.language
+            caption_paths = (
+                self._reuse_retained_captions(source, destination)
+                if reuse_captions
+                else self._download_captions(backend, item, source, destination, settings.language)
+            )
             materialized = MaterializedSource(
                 source=source,
                 directory=destination,

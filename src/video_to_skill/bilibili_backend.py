@@ -18,10 +18,11 @@ from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, TypeGuard
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
+from langcodes import Language, tag_is_valid
 from pydantic import BaseModel, ConfigDict, Field
 from websockets.sync.client import ClientConnection, connect
 
@@ -41,16 +42,62 @@ _CAPABILITIES = {
     "task.subscribe",
     "task.unsubscribe",
 }
+_API_ENDPOINTS = {
+    "/x/web-interface/view",
+    "/x/player/wbi/v2",
+    "/x/polymer/web-space/seasons_archives_list",
+    "/x/series/archives",
+}
+_BVID_RE = re.compile(r"BV[A-Za-z0-9]{10}")
+_VIDEO_ID_RE = re.compile(r"BV[A-Za-z0-9]{10}|av[1-9][0-9]*")
+_PAGE_RE = re.compile(r"[1-9][0-9]*")
+_RATE_LIMIT_RE = re.compile(r"(?i)(?:HTTP(?:\s+status)?|status(?:_code)?)[\s:'\"=]+(?:412|429)\b")
+
+
+def _is_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_positive_int(value: object) -> TypeGuard[int]:
+    return _is_int(value) and value > 0
+
+
+def _is_bvid(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(_BVID_RE.fullmatch(value))
+
+
+def caption_language_matches(raw_language: str, language: str, requested: str) -> bool:
+    req_low = requested.strip().casefold()
+    if req_low == "auto":
+        return True
+    candidates = (raw_language.casefold(), language.casefold())
+    if any(candidate == req_low or candidate.startswith(f"{req_low}-") for candidate in candidates):
+        return True
+    if not (tag_is_valid(requested) and tag_is_valid(language)):
+        return False
+    req = Language.get(requested)
+    cand = Language.get(language)
+    if not req.language or req.language != cand.language:
+        return False
+    if cand.script is None and cand.territory is None:
+        return True
+    req_max = req.maximize()
+    cand_max = cand.maximize()
+    if req.script and cand_max.script and req.script != cand_max.script:
+        return False
+    return not (
+        req.territory
+        and cand_max.territory
+        and req.territory != cand_max.territory
+        and not (
+            req.script is None and cand.territory is None and req_max.script == cand_max.script
+        )
+    )
 
 
 class BilibiliBackendError(SourceError):
     def __init__(self, message: str, *, code: int | str | None = None) -> None:
-        sanitized = re.sub(
-            r"(?i)(SESSDATA|bili_jct)([\"'=:\s]+)([^\s,;]+)",
-            r"\1\2<redacted>",
-            redact(message),
-        )
-        super().__init__(sanitized)
+        super().__init__(redact(message))
         self.code = code
 
 
@@ -61,9 +108,7 @@ class BilibiliRateLimitedError(BilibiliBackendError, RateLimitedError):
 def _upstream_error(action: str, error: dict[str, Any]) -> BilibiliBackendError:
     code = error.get("code")
     message = str(error.get("message", ""))
-    if code in {412, 429, -412, -429, "http_412", "http_429"} or re.search(
-        r"(?i)(?:HTTP(?:\s+status)?|status(?:_code)?)[\s:'\"=]+(?:412|429)\b", message
-    ):
+    if code in {412, 429, -412, -429, "http_412", "http_429"} or _RATE_LIMIT_RE.search(message):
         return BilibiliRateLimitedError(
             "Bilibili rate-limited or blocked the request; queued requests must stop", code=code
         )
@@ -166,17 +211,17 @@ def _source_locator(url: str) -> _BilibiliLocator:
     if "?" in parsed.query:
         raise BilibiliBackendError("Bilibili URL contains ambiguous query separators")
     query = parse_qs(parsed.query, keep_blank_values=True)
-    selectors = {"p", "sid", "type"}
-    if any(len(query[name]) != 1 for name in selectors.intersection(query)):
+    if any(len(query[name]) != 1 for name in {"p", "sid", "type"}.intersection(query)):
         raise BilibiliBackendError("Bilibili URL contains duplicate selection parameters")
     page_value = query.get("p", [None])[0]
-    if page_value is not None and not re.fullmatch(r"[1-9][0-9]*", page_value):
+    if page_value is not None and not _PAGE_RE.fullmatch(page_value):
         raise BilibiliBackendError("Bilibili URL contains an invalid page selection")
     page = int(page_value) if page_value is not None else None
     if host == "b23.tv" and re.fullmatch(r"/[A-Za-z0-9]+/?", parsed.path):
-        return _BilibiliLocator("short", f"https://b23.tv{parsed.path}?{parsed.query}", page=page)
+        suffix = f"?{parsed.query}" if parsed.query else ""
+        return _BilibiliLocator("short", f"https://b23.tv{parsed.path}{suffix}", page=page)
     if host in {"bilibili.com", "www.bilibili.com", "m.bilibili.com"}:
-        matched = re.fullmatch(r"/video/(BV[A-Za-z0-9]{10}|av[1-9][0-9]*)/?", parsed.path)
+        matched = re.fullmatch(rf"/video/({_VIDEO_ID_RE.pattern})/?", parsed.path)
         if matched and not {"sid", "type"}.intersection(query):
             video_id = matched.group(1)
             suffix = f"?p={page}" if page is not None else ""
@@ -189,7 +234,7 @@ def _source_locator(url: str) -> _BilibiliLocator:
         matched = re.fullmatch(r"/list/([1-9][0-9]*)/?", parsed.path)
         if matched and "p" not in query and query.get("type", ["series"]) == ["series"]:
             list_id = query.get("sid", [""])[0]
-            if re.fullmatch(r"[1-9][0-9]*", list_id):
+            if _PAGE_RE.fullmatch(list_id):
                 mid = matched.group(1)
                 return _BilibiliLocator(
                     "series",
@@ -203,7 +248,7 @@ def _source_locator(url: str) -> _BilibiliLocator:
         if matched and kind in {"season", "series"}:
             mid, path_id = matched.groups()
             list_id = path_id or query.get("sid", [""])[0]
-            if re.fullmatch(r"[1-9][0-9]*", list_id) and query.get("sid", [list_id]) == [list_id]:
+            if _PAGE_RE.fullmatch(list_id) and query.get("sid", [list_id]) == [list_id]:
                 return _BilibiliLocator(
                     "season" if kind == "season" else "series",
                     f"https://space.bilibili.com/{mid}/lists/{list_id}?type={kind}",
@@ -223,9 +268,11 @@ def _redirect_locator(previous: _BilibiliLocator, location: str) -> _BilibiliLoc
         raise BilibiliBackendError("Bilibili short link has conflicting page selections")
     if locator.kind in {"season", "series"}:
         raise BilibiliBackendError("Bilibili collection short links cannot select a video page")
-    url = locator.url
-    if locator.kind == "video":
-        url = f"{url.split('?', 1)[0]}?p={previous.page}"
+    url = (
+        f"{locator.url.split('?', 1)[0]}?p={previous.page}"
+        if locator.kind == "video"
+        else locator.url
+    )
     return replace(locator, page=previous.page, url=url)
 
 
@@ -238,7 +285,7 @@ def _collection_page(
 ) -> tuple[int, list[str]]:
     pagination = _object(data.get("page"), "collection pagination")
     total = pagination.get("total")
-    if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+    if not _is_positive_int(total):
         raise BilibiliBackendError("Bilibili collection has no verifiable positive total")
     if total > limit:
         raise BilibiliBackendError(
@@ -250,9 +297,9 @@ def _collection_page(
         ("page_num", "page_size") if locator.kind == "season" else ("num", "size")
     )
     if (
-        type(pagination.get(number_key)) is not int
+        not _is_int(pagination.get(number_key))
         or pagination[number_key] != page_number
-        or type(pagination.get(size_key)) is not int
+        or not _is_int(pagination.get(size_key))
         or pagination[size_key] != 30
     ):
         raise BilibiliBackendError("Bilibili collection returned an unexpected page")
@@ -261,7 +308,7 @@ def _collection_page(
         if (
             str(metadata.get("mid")) != locator.mid
             or str(metadata.get("season_id")) != locator.list_id
-            or type(metadata.get("total")) is not int
+            or not _is_int(metadata.get("total"))
             or metadata.get("total") != total
         ):
             raise BilibiliBackendError("Bilibili collection metadata does not match its selection")
@@ -271,7 +318,7 @@ def _collection_page(
     identifiers: list[str] = []
     for archive in archives:
         identifier = _object(archive, "collection archive").get("bvid")
-        if not isinstance(identifier, str) or not re.fullmatch(r"BV[A-Za-z0-9]{10}", identifier):
+        if not _is_bvid(identifier):
             raise BilibiliBackendError("Bilibili collection archive has no canonical identifier")
         identifiers.append(identifier)
     return total, identifiers
@@ -279,35 +326,20 @@ def _collection_page(
 
 def _expected_video(data: dict[str, Any], avid: str) -> tuple[str, list[str]]:
     bvid, aid = data.get("bvid"), data.get("aid")
-    if (
-        not isinstance(bvid, str)
-        or not re.fullmatch(r"BV[A-Za-z0-9]{10}", bvid)
-        or not isinstance(aid, int)
-        or isinstance(aid, bool)
-        or aid <= 0
-        or avid not in {bvid, str(aid)}
-    ):
+    if not _is_bvid(bvid) or not _is_positive_int(aid) or avid not in {bvid, str(aid)}:
         raise BilibiliBackendError(
             "Bilibili video metadata does not match its requested identifier"
         )
     pages, count = data.get("pages"), data.get("videos")
-    if (
-        not isinstance(pages, list)
-        or not pages
-        or not isinstance(count, int)
-        or isinstance(count, bool)
-        or count != len(pages)
-    ):
+    if not isinstance(pages, list) or not pages or not _is_int(count) or count != len(pages):
         raise BilibiliBackendError("Bilibili video metadata has an incomplete page list")
     identifiers: list[str] = []
     for number, raw_page in enumerate(pages, start=1):
         page = _object(raw_page, "video page")
         cid = page.get("cid")
         if (
-            not isinstance(cid, int)
-            or isinstance(cid, bool)
-            or cid <= 0
-            or type(page.get("page")) is not int
+            not _is_positive_int(cid)
+            or not _is_int(page.get("page"))
             or page["page"] != number
             or str(cid) in identifiers
         ):
@@ -322,15 +354,8 @@ def _metadata_items(
     enriched: list[BilibiliItem] = []
     for item in items:
         data = metadata[item.avid]
-        bvid = data.get("bvid")
-        aid = data.get("aid")
-        if (
-            not isinstance(bvid, str)
-            or not re.fullmatch(r"BV[A-Za-z0-9]{10}", bvid)
-            or not isinstance(aid, int)
-            or isinstance(aid, bool)
-            or aid <= 0
-        ):
+        bvid, aid = data.get("bvid"), data.get("aid")
+        if not _is_bvid(bvid) or not _is_positive_int(aid):
             raise BilibiliBackendError("Bilibili metadata is missing canonical video identifiers")
         if item.avid not in {str(aid), bvid}:
             raise BilibiliBackendError(
@@ -341,7 +366,7 @@ def _metadata_items(
         if not parsed.path.startswith("/video/") or video_id not in {f"av{aid}", bvid}:
             raise BilibiliBackendError("Bilibili metadata does not match the resolved video URL")
         requested_pages = parse_qs(parsed.query, keep_blank_values=True).get("p", ["1"])
-        if len(requested_pages) != 1 or not re.fullmatch(r"[1-9][0-9]*", requested_pages[0]):
+        if len(requested_pages) != 1 or not _PAGE_RE.fullmatch(requested_pages[0]):
             raise BilibiliBackendError("Bilibili resolved video URL has an invalid page selection")
         pages = data.get("pages")
         if not isinstance(pages, list):
@@ -354,20 +379,17 @@ def _metadata_items(
         if len(matches) != 1:
             raise BilibiliBackendError("Bilibili metadata does not identify the resolved cid")
         page = matches[0].get("page")
-        if not isinstance(page, int) or isinstance(page, bool) or page <= 0:
+        if not _is_positive_int(page):
             raise BilibiliBackendError("Bilibili metadata is missing its page number")
         if int(requested_pages[0]) != page:
             raise BilibiliBackendError("Bilibili metadata cid does not match the requested page")
-        duration = matches[0].get("duration")
-        pubdate = data.get("pubdate")
+        duration, pubdate = matches[0].get("duration"), data.get("pubdate")
         if (
             not isinstance(duration, (int, float))
             or isinstance(duration, bool)
             or not math.isfinite(duration)
             or duration <= 0
-            or not isinstance(pubdate, int)
-            or isinstance(pubdate, bool)
-            or pubdate <= 0
+            or not _is_positive_int(pubdate)
         ):
             raise BilibiliBackendError("Bilibili metadata is missing duration or publication time")
         enriched.append(
@@ -400,16 +422,12 @@ def _caption_tracks(data: dict[str, Any], language: str | None) -> list[_Caption
             or not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{1,79}", raw_language)
             or not isinstance(name, str)
             or not name
-            or not isinstance(ai_type, int)
-            or isinstance(ai_type, bool)
+            or not _is_int(ai_type)
             or ai_type < 0
         ):
             raise BilibiliBackendError("Bilibili subtitle track lacks language or origin metadata")
-        normalized = raw_language.lower()
-        if language is not None and not any(
-            candidate == language.lower() or candidate.startswith(f"{language.lower()}-")
-            for candidate in (normalized, normalized.removeprefix("ai-"))
-        ):
+        canonical = raw_language.removeprefix("ai-")
+        if language is not None and not caption_language_matches(raw_language, canonical, language):
             continue
         subtitle_url = track.get("subtitle_url")
         if not isinstance(subtitle_url, str) or not subtitle_url.strip():
@@ -418,7 +436,7 @@ def _caption_tracks(data: dict[str, Any], language: str | None) -> list[_Caption
             _CaptionTrack(
                 raw_language=raw_language,
                 name=name,
-                automatic=ai_type > 0 or normalized.startswith("ai-"),
+                automatic=ai_type > 0 or raw_language.lower().startswith("ai-"),
             )
         )
     if len({track.name for track in tracks}) != len(tracks) or len(
@@ -459,10 +477,7 @@ def _caption_artifacts(result: BilibiliDownload, tracks: list[_CaptionTrack]) ->
 def _caption_access(
     data: dict[str, Any], *, authenticated: bool, language: str | None
 ) -> tuple[Literal["available", "unavailable", "login_required"], list[_CaptionTrack]]:
-    login_mid = data.get("login_mid")
-    if authenticated and (
-        not isinstance(login_mid, int) or isinstance(login_mid, bool) or login_mid <= 0
-    ):
+    if authenticated and not _is_positive_int(data.get("login_mid")):
         raise BilibiliBackendError(
             "Bilibili authentication is invalid or expired", code="authentication_failed"
         )
@@ -552,7 +567,8 @@ def _private_directory(path: Path, *, exist_ok: bool = False) -> None:
                 secure_fs.mkdir(path.name, mode=0o700, dir_fd=directory)
             child = secure_fs.open_directory(path.name, dir_fd=directory)
             stack.callback(secure_fs.close_directory, child)
-            if stat.S_IMODE(path.stat().st_mode) & 0o077:
+            assert isinstance(child, int)
+            if stat.S_IMODE(os.fstat(child).st_mode) & 0o077:
                 raise BilibiliBackendError("Bilibili directory must be private")
 
 
@@ -560,6 +576,14 @@ def _object(value: object, label: str) -> dict[str, Any]:
     if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
         raise BilibiliBackendError(f"Invalid Bilibili backend {label}")
     return value
+
+
+def _parse_json_object(raw: str | bytes | bytearray, label: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, UnicodeDecodeError) as error:
+        raise BilibiliBackendError(f"Invalid Bilibili backend {label}") from error
+    return _object(parsed, label)
 
 
 def _failure(result: dict[str, Any]) -> None:
@@ -581,8 +605,8 @@ def _resolved_items(result: dict[str, Any], max_items: int) -> list[BilibiliItem
     resolved = [BilibiliItem.model_validate(item) for item in items]
     for item in resolved:
         _validate_url(item.url)
-        if not re.fullmatch(r"(?:[1-9][0-9]*|BV[A-Za-z0-9]+)", item.avid) or not re.fullmatch(
-            r"[1-9][0-9]*", item.cid
+        if not re.fullmatch(r"(?:[1-9][0-9]*|BV[A-Za-z0-9]+)", item.avid) or not _PAGE_RE.fullmatch(
+            item.cid
         ):
             raise BilibiliBackendError("Invalid Bilibili resolved item identity")
     identities = [item.identity for item in resolved]
@@ -653,6 +677,28 @@ def _download_result(
     if mode != "subtitle" and len(artifacts) != 1:
         raise BilibiliBackendError("Bilibili download did not produce one media artifact")
     return BilibiliDownload(task_id=task_id, artifacts=tuple(artifacts))
+
+
+def _load_auth_cookies(auth_file: Path, auth_profile: str) -> httpx.Cookies:
+    cookies = httpx.Cookies()
+    with _directory_descriptor(auth_file.parent) as directory:
+        descriptor = secure_fs.open_file(auth_file.name, os.O_RDONLY, dir_fd=directory)
+        with os.fdopen(descriptor, "rb") as handle:
+            metadata = os.fstat(handle.fileno())
+            if not stat.S_ISREG(metadata.st_mode) or (
+                os.name != "nt" and stat.S_IMODE(metadata.st_mode) & 0o077
+            ):
+                raise BilibiliBackendError("Bilibili auth file must be a private regular TOML file")
+            if metadata.st_size > 1024**2:
+                raise BilibiliBackendError("Bilibili auth file exceeds the size limit")
+            auth_data = tomllib.load(handle)
+    profiles = _object(auth_data.get("profiles"), "auth profiles")
+    profile = _object(profiles.get(auth_profile), "auth profile")
+    sessdata = profile.get("sessdata", profile.get("SESSDATA"))
+    if not isinstance(sessdata, str) or not sessdata:
+        raise BilibiliBackendError("Bilibili auth profile has no SESSDATA")
+    cookies.set("SESSDATA", sessdata, domain=".bilibili.com", path="/")
+    return cookies
 
 
 class BilibiliBackend:
@@ -727,31 +773,13 @@ class BilibiliBackend:
             "[basic]\nfetch_workers = 2\nnum_workers = 2\njobs = 1\n"
             "no_color = true\nno_progress = true\n",
         )
-        auth_file = self.config.auth_file
-        if auth_file is None:
+        if self.config.auth_file is None:
             auth_file = self._session / "auth.toml"
             _private_file(auth_file, "[profiles]\n")
+            cookies = httpx.Cookies()
         else:
-            auth_file = auth_file.expanduser().absolute()
-            metadata = auth_file.lstat()
-            if not stat.S_ISREG(metadata.st_mode) or (
-                os.name != "nt" and stat.S_IMODE(metadata.st_mode) & 0o077
-            ):
-                raise BilibiliBackendError("Bilibili auth file must be a private regular TOML file")
-        cookies = httpx.Cookies()
-        if self.config.auth_file is not None:
-            if auth_file.stat().st_size > 1024**2:
-                raise BilibiliBackendError("Bilibili auth file exceeds the size limit")
-            with _directory_descriptor(auth_file.parent) as directory:
-                descriptor = secure_fs.open_file(auth_file.name, os.O_RDONLY, dir_fd=directory)
-                with os.fdopen(descriptor, "rb") as handle:
-                    auth_data = tomllib.load(handle)
-            profiles = _object(auth_data.get("profiles"), "auth profiles")
-            profile = _object(profiles.get(self.config.auth_profile), "auth profile")
-            sessdata = profile.get("sessdata", profile.get("SESSDATA"))
-            if not isinstance(sessdata, str) or not sessdata:
-                raise BilibiliBackendError("Bilibili auth profile has no SESSDATA")
-            cookies.set("SESSDATA", sessdata, domain=".bilibili.com", path="/")
+            auth_file = self.config.auth_file.expanduser().absolute()
+            cookies = _load_auth_cookies(auth_file, self.config.auth_profile)
         self._http = httpx.Client(
             headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.bilibili.com/"},
             cookies=cookies,
@@ -787,12 +815,14 @@ class BilibiliBackend:
             "--jobs",
             "1",
         ]
-        environment = dict(os.environ)
+        environment = {
+            **os.environ,
+            "PYTHONUNBUFFERED": "1",
+            "TMPDIR": str(temporary_root),
+            "TMP": str(temporary_root),
+            "TEMP": str(temporary_root),
+        }
         environment.pop("YUTTO_SERVER_TOKEN", None)
-        environment["PYTHONUNBUFFERED"] = "1"
-        environment["TMPDIR"] = str(temporary_root)
-        environment["TMP"] = str(temporary_root)
-        environment["TEMP"] = str(temporary_root)
         self._process = start_managed_process(
             arguments,
             cwd=self._session,
@@ -851,7 +881,7 @@ class BilibiliBackend:
         message = self._connection.recv(timeout=remaining)
         if not isinstance(message, str):
             raise BilibiliBackendError("Bilibili backend sent a non-text message")
-        payload = _object(json.loads(message), "RPC message")
+        payload = _parse_json_object(message, "RPC message")
         if payload.get("jsonrpc") != "2.0":
             raise BilibiliBackendError("Bilibili backend sent an invalid RPC version")
         return payload
@@ -874,8 +904,7 @@ class BilibiliBackend:
             if message.get("id") != request_id:
                 raise BilibiliBackendError("Bilibili backend sent an unexpected RPC response")
             if "error" in message:
-                error = _object(message["error"], "RPC error")
-                raise _upstream_error(method, error)
+                raise _upstream_error(method, _object(message["error"], "RPC error"))
             return _object(message.get("result"), "RPC result")
 
     def _request(
@@ -951,7 +980,7 @@ class BilibiliBackend:
             if event.get("task_id") != task_id:
                 continue
             sequence = event.get("seq")
-            if not isinstance(sequence, int) or isinstance(sequence, bool):
+            if not _is_int(sequence):
                 raise BilibiliBackendError("Bilibili backend returned an invalid event sequence")
             if sequence <= last_seq:
                 continue
@@ -972,8 +1001,10 @@ class BilibiliBackend:
         if snapshot.get("kind") != kind:
             raise BilibiliBackendError("Bilibili backend returned the wrong task kind")
         if snapshot.get("state") != "completed":
-            error = _object(snapshot.get("error") or {}, "task error")
-            raise _upstream_error(f"{kind} task {snapshot.get('state')}", error)
+            raise _upstream_error(
+                f"{kind} task {snapshot.get('state')}",
+                _object(snapshot.get("error") or {}, "task error"),
+            )
         self._rpc("task.unsubscribe", {"task_id": task_id}, deadline)
         return task_id, _object(snapshot.get("result"), "task result")
 
@@ -1088,12 +1119,7 @@ class BilibiliBackend:
     def _api(
         self, endpoint: str, params: dict[str, str], deadline: float | None = None
     ) -> dict[str, Any]:
-        if endpoint not in {
-            "/x/web-interface/view",
-            "/x/player/wbi/v2",
-            "/x/polymer/web-space/seasons_archives_list",
-            "/x/series/archives",
-        }:
+        if endpoint not in _API_ENDPOINTS:
             raise ValueError("Unsupported Bilibili metadata endpoint")
         if self._http is None:
             raise BilibiliBackendError("Bilibili backend is not started")
@@ -1108,8 +1134,16 @@ class BilibiliBackend:
         ) as response:
             if response.status_code != 200:
                 raise _upstream_error("metadata request", {"code": f"http_{response.status_code}"})
-            if int(response.headers.get("Content-Length", "0")) > 2 * 1024**2:
-                raise BilibiliBackendError("Bilibili metadata exceeds the 2 MiB size limit")
+            raw_length = response.headers.get("Content-Length")
+            if raw_length is not None:
+                try:
+                    declared_bytes = int(raw_length)
+                except ValueError as error:
+                    raise BilibiliBackendError(
+                        "Bilibili metadata returned an invalid Content-Length"
+                    ) from error
+                if declared_bytes > 2 * 1024**2:
+                    raise BilibiliBackendError("Bilibili metadata exceeds the 2 MiB size limit")
             content = bytearray()
             for chunk in response.iter_bytes():
                 if time.monotonic() > deadline:
@@ -1117,9 +1151,9 @@ class BilibiliBackend:
                 content.extend(chunk)
                 if len(content) > 2 * 1024**2:
                     raise BilibiliBackendError("Bilibili metadata exceeds the 2 MiB size limit")
-        payload = _object(json.loads(content), "metadata response")
+        payload = _parse_json_object(content, "metadata response")
         code = payload.get("code")
-        if not isinstance(code, int) or isinstance(code, bool):
+        if not _is_int(code):
             raise BilibiliBackendError("Bilibili metadata response is missing its status code")
         if code != 0:
             raise _upstream_error("metadata request", {"code": code})
@@ -1144,24 +1178,23 @@ class BilibiliBackend:
         deadline = time.monotonic() + self.config.task_timeout
         if mode not in {"media", "audio", "subtitle"}:
             raise ValueError(f"Unsupported Bilibili download mode: {mode}")
-        if language is not None and not language.strip():
-            raise ValueError("Bilibili subtitle language cannot be empty")
         if language is not None:
             language = language.strip()
+            if not language:
+                raise ValueError("Bilibili subtitle language cannot be empty")
         if isinstance(item, str):
             resolved = self._resolve(item, False, None, deadline)
             if len(resolved) != 1:
                 raise BilibiliBackendError("Bilibili download needs one resolved item")
             item = resolved[0]
-        url = item.url
-        if _source_locator(url).kind != "video":
+        if _source_locator(item.url).kind != "video":
             raise BilibiliBackendError("Bilibili download requires an atomic video URL")
         tracks: list[_CaptionTrack] = []
         if mode == "subtitle":
             status, tracks = self._probe_captions(item, language, deadline)
             if status != "available":
                 return BilibiliDownload(task_id=None, artifacts=(), subtitle_status=status)
-        request = self._request(url, batch=False, episodes=None, mode=mode)
+        request = self._request(item.url, batch=False, episodes=None, mode=mode)
         directory = secrets.token_hex(12)
         request["output"]["directory"] = directory
         request["output"]["temporary_directory"] = directory
@@ -1186,28 +1219,35 @@ class BilibiliBackend:
                 shutil.rmtree(output_root)
 
     def close(self) -> None:
+        with ExitStack() as cleanup:
+            cleanup.callback(self._events.clear)
+            cleanup.callback(self._active_tasks.clear)
+            cleanup.callback(self._cleanup_session)
+            cleanup.callback(self._close_http)
+            cleanup.callback(self._stop_process)
+            self._close_connection()
+
+    def _close_connection(self) -> None:
+        if self._connection is None:
+            return
         try:
-            if self._connection is not None:
-                try:
-                    for task_id in tuple(self._active_tasks):
-                        self._rpc("task.cancel", {"task_id": task_id}, time.monotonic() + 3)
-                        self._active_tasks.remove(task_id)
-                finally:
-                    self._connection.close()
-                    self._connection = None
+            for task_id in tuple(self._active_tasks):
+                self._rpc("task.cancel", {"task_id": task_id}, time.monotonic() + 3)
+                self._active_tasks.remove(task_id)
         finally:
-            try:
-                self._stop_process()
-            finally:
-                if self._http is not None:
-                    self._http.close()
-                    self._http = None
-                if self._session is not None:
-                    if self._session.exists():
-                        shutil.rmtree(self._session)
-                    self._session = None
-                self._active_tasks.clear()
-                self._events.clear()
+            self._connection.close()
+            self._connection = None
+
+    def _close_http(self) -> None:
+        if self._http is not None:
+            self._http.close()
+            self._http = None
+
+    def _cleanup_session(self) -> None:
+        if self._session is not None:
+            if self._session.exists():
+                shutil.rmtree(self._session)
+            self._session = None
 
     def _stop_process(self) -> None:
         process = self._process

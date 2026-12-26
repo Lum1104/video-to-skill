@@ -53,7 +53,7 @@ from video_to_skill.investigation import (
     generate_contact_sheet,
 )
 from video_to_skill.maintenance import clean_cached_media
-from video_to_skill.models import AgentContext, EvidenceGap, VisualEvent
+from video_to_skill.models import AgentContext, EvidenceGap, SourcePlatform, VisualEvent
 from video_to_skill.pipeline import (
     default_workspace_path,
     extract_sources,
@@ -313,6 +313,11 @@ def inspect_command(
         typer.echo(f"- {describe_source(item)}")
         if item.captions:
             route = "platform captions"
+        elif (
+            item.platform == SourcePlatform.BILIBILI
+            and item.metadata.get("caption_status") == "uninspected"
+        ):
+            route = "platform subtitles checked on acquire (explicit ASR required if unavailable)"
         else:
             try:
                 backend = load_transcriber(settings.asr_provider)

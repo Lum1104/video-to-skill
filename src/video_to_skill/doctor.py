@@ -6,7 +6,11 @@ import shutil
 import sys
 from dataclasses import dataclass
 
-from video_to_skill.bilibili_runtime import YUTTO_REVISION, runtime_directory, yutto_ready
+from video_to_skill.bilibili_runtime import (
+    YUTTO_REVISION,
+    runtime_directory,
+    yutto_runtime_issue,
+)
 from video_to_skill.config import Settings
 from video_to_skill.utils import javascript_runtime
 
@@ -43,16 +47,17 @@ def run_diagnostics(settings: Settings) -> list[Diagnostic]:
             )
         )
     runtime = javascript_runtime()
-    bilibili = yutto_ready()
-    diagnostics.append(
-        Diagnostic(
-            "bilibili",
-            "ok" if bilibili else "optional",
-            f"yutto {YUTTO_REVISION} at {runtime_directory()}"
-            if bilibili
-            else "run `video-to-skill ensure-capability bilibili`",
-        )
-    )
+    bilibili_issue = yutto_runtime_issue()
+    if bilibili_issue is None:
+        bilibili_status = "ok"
+        bilibili_detail = f"yutto {YUTTO_REVISION} at {runtime_directory()}"
+    elif bilibili_issue == "missing":
+        bilibili_status = "optional"
+        bilibili_detail = "run `video-to-skill ensure-capability bilibili`"
+    else:
+        bilibili_status = "warning"
+        bilibili_detail = f"{bilibili_issue}; run `video-to-skill ensure-capability bilibili`"
+    diagnostics.append(Diagnostic("bilibili", bilibili_status, bilibili_detail))
     diagnostics.append(
         Diagnostic(
             "javascript runtime",

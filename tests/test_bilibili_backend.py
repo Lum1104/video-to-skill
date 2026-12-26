@@ -15,6 +15,7 @@ from video_to_skill.bilibili_backend import (
     _download_result,
     _expected_video,
     _metadata_items,
+    _parse_json_object,
     _private_directory,
     _private_file,
     _redirect_locator,
@@ -22,6 +23,7 @@ from video_to_skill.bilibili_backend import (
     _source_locator,
     _upstream_error,
     _validate_url,
+    caption_language_matches,
 )
 from video_to_skill.bilibili_runtime import yutto_command, yutto_ready
 from video_to_skill.errors import RateLimitedError
@@ -336,6 +338,33 @@ def test_private_directory_rejects_linked_parent(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         _private_directory(parent / "session")
     assert not (destination / "session").exists()
+
+
+def test_private_directory_creates_and_reuses_private_directory(tmp_path: Path) -> None:
+    target = tmp_path / "private-session"
+    _private_directory(target)
+    assert target.is_dir()
+    _private_directory(target, exist_ok=True)
+    with pytest.raises(FileExistsError):
+        _private_directory(target, exist_ok=False)
+
+
+def test_short_link_locator_omits_empty_query_separator() -> None:
+    locator = _source_locator("https://b23.tv/BV1vL411G7N7")
+    assert locator.url == "https://b23.tv/BV1vL411G7N7"
+
+
+def test_caption_language_matches_bcp47_tags_and_rejects_conflicting_regions() -> None:
+    assert caption_language_matches("ai-zh", "zh", "zh-CN")
+    assert caption_language_matches("ai-zh", "zh", "zh-Hans")
+    assert caption_language_matches("zh-CN", "zh-CN", "zh")
+    assert not caption_language_matches("zh-CN", "zh-CN", "zh-TW")
+    assert not caption_language_matches("en", "en", "zh-CN")
+
+
+def test_invalid_json_payload_raises_backend_error() -> None:
+    with pytest.raises(BilibiliBackendError, match="metadata response"):
+        _parse_json_object(b"<html>bad gateway</html>", "metadata response")
 
 
 @pytest.mark.parametrize("code", [412, 429, -412, -429, "http_412", "http_429"])

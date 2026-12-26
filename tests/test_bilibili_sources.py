@@ -421,3 +421,27 @@ def test_concurrent_bilibili_cookie_parse_errors_remain_private(
     assert "invalid-expiry" not in "".join(errors) + captured.out + captured.err
     assert len(recwarn) == 0
     assert not (tmp_path / "backend").exists()
+
+
+def test_bare_bilibili_id_triggers_single_cookie_session() -> None:
+    from video_to_skill.authentication import _cookie_probe_url
+
+    assert _cookie_probe_url(["BV1vL411G7N7"]) == "https://www.bilibili.com/video/BV1vL411G7N7"
+    assert _cookie_probe_url(["av463665680"]) == "https://www.bilibili.com/video/av463665680"
+
+
+def test_corrupted_yutto_runtime_reports_doctor_warning_without_crashing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from video_to_skill.bilibili_runtime import runtime_directory, yutto_ready
+    from video_to_skill.doctor import run_diagnostics
+
+    monkeypatch.setenv("VIDEO_TO_SKILL_YUTTO_ROOT", str(tmp_path / "runtimes"))
+    directory = runtime_directory()
+    directory.mkdir(parents=True)
+    (directory / "video-to-skill-runtime.json").write_text("{broken json", encoding="utf-8")
+    assert not yutto_ready()
+    diagnostics = run_diagnostics(Settings(cache_root=tmp_path / "cache"))
+    bilibili = next(item for item in diagnostics if item.capability == "bilibili")
+    assert bilibili.status == "warning"
+    assert "ensure-capability bilibili" in bilibili.detail

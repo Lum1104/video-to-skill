@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 import warnings
 from collections.abc import Iterator, Sequence
@@ -22,12 +23,15 @@ from video_to_skill.utils import (
 )
 
 _AUTHENTICATED_HOSTS = ("youtube.com", "youtu.be", "bilibili.com", "b23.tv")
+_BARE_BILIBILI_ID = re.compile(r"BV[A-Za-z0-9]{10}|av[1-9][0-9]*")
 _MAX_COOKIE_JAR_BYTES = 64 * 1024 * 1024
 _COOKIE_PARSE_LOCK = Lock()
 
 
 def _cookie_probe_url(inputs: Sequence[str]) -> str | None:
     for locator in inputs:
+        if _BARE_BILIBILI_ID.fullmatch(locator):
+            return f"https://www.bilibili.com/video/{locator}"
         try:
             parsed = urlparse(locator)
         except ValueError:
@@ -79,13 +83,22 @@ def _export_browser_cookies(
         from yt_dlp import parse_options
         from yt_dlp.cookies import extract_cookies_from_browser
 
-        options = parse_options(["--ignore-config", "--cookies-from-browser", browser]).ydl_opts
-        browser_name, profile, keyring, container = options["cookiesfrombrowser"]
-        jar = extract_cookies_from_browser(
-            browser_name, profile, keyring=keyring, container=container
-        )
-        jar.save(cookie_path)
-        if not cookie_path.is_file() or cookie_path.stat().st_size == 0:
+        try:
+            options = parse_options(["--ignore-config", "--cookies-from-browser", browser]).ydl_opts
+            browser_name, profile, keyring, container = options["cookiesfrombrowser"]
+            jar = extract_cookies_from_browser(
+                browser_name, profile, keyring=keyring, container=container
+            )
+            jar.save(cookie_path)
+        except (SystemExit, Exception) as exc:
+            detail = redact(str(exc).strip())[-1200:]
+            suffix = f" Details: {detail}" if detail else ""
+            raise ProcessingError(
+                "Could not create the temporary browser-cookie snapshot. "
+                "Authorize the browser keychain once, provide a cookies.txt file, "
+                f"or continue with public sources.{suffix}"
+            ) from None
+        if not cookie_path.is_file() or cookie_path.is_symlink() or cookie_path.stat().st_size == 0:
             raise ProcessingError("Could not create the authorized browser-cookie snapshot")
         if cookie_path.stat().st_size > _MAX_COOKIE_JAR_BYTES:
             raise ProcessingError("Browser-cookie snapshot exceeds the 64 MiB safety limit")
@@ -236,7 +249,8 @@ def bilibili_auth_file(settings: Settings, directory: Path) -> Iterator[Path | N
             yield auth_path
         finally:
             if auth_path.exists():
-                _write_private_file(auth_path, b"")
+                with suppress(OSError):
+                    _write_private_file(auth_path, b"")
 
 
 def cookie_settings_for_worker(settings: Settings, worker_key: str) -> Settings:
