@@ -1,20 +1,38 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.types import ToolAnnotations
 
+from video_to_skill.config import Settings
 from video_to_skill.fast_learn import FastLearner
 from video_to_skill.fast_models import OperationResult
 from video_to_skill.fast_output import capture_frame, save_skill
 from video_to_skill.fast_store import FastStore
 from video_to_skill.installation import SkillHost, host_skill_root
-from video_to_skill.tutorial_search import TutorialSearch
+from video_to_skill.tutorial_search import TutorialSearch, fast_settings
 
 
-def create_server(store: FastStore, *, skill_root: Path | None = None) -> FastMCP[Any]:
+def create_server(
+    store: FastStore,
+    *,
+    skill_root: Path | None = None,
+    settings: Settings | None = None,
+    config: Path | None = None,
+) -> FastMCP[Any]:
+    configured = settings if settings is not None else fast_settings(config)
+    server_config = config
+
+    def tool_settings(config: str | None, asr_provider: str | None = None) -> Settings:
+        selected = fast_settings(Path(config), asr_provider) if config else configured
+        if asr_provider is not None:
+            selected = Settings.model_validate(
+                {**selected.model_dump(), "asr_provider": asr_provider}
+            )
+        return selected
+
     server: FastMCP[Any] = FastMCP(
         "video-to-skill",
         instructions=(
@@ -35,11 +53,19 @@ def create_server(store: FastStore, *, skill_root: Path | None = None) -> FastMC
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
     def search_tutorials(
-        query: str, language: str = "auto", limit: int = 3, refresh: bool = False
+        query: str,
+        language: str | None = None,
+        limit: int = 3,
+        refresh: bool = False,
+        source_platform: Literal["youtube", "bilibili"] = "youtube",
+        asr_provider: str | None = None,
+        config: str | None = None,
     ) -> dict[str, Any]:
         """Rank relevant videos using captions, chapters, duration, version and operation density."""
-        searcher = TutorialSearch(store)
-        tutorials, hit = searcher.search(query, language=language, limit=limit, refresh=refresh)
+        searcher = TutorialSearch(store, settings=tool_settings(config, asr_provider))
+        tutorials, hit = searcher.search(
+            query, language=language, limit=limit, refresh=refresh, source_platform=source_platform
+        )
         return {
             "cache_hit": hit,
             "warnings": searcher.warnings,
@@ -50,11 +76,23 @@ def create_server(store: FastStore, *, skill_root: Path | None = None) -> FastMC
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
     )
     def learn_operation(
-        query: str, language: str = "auto", url: str | None = None, refresh: bool = False
+        query: str,
+        language: str | None = None,
+        url: str | None = None,
+        refresh: bool = False,
+        source_platform: Literal["youtube", "bilibili"] = "youtube",
+        asr_provider: str | None = None,
+        config: str | None = None,
     ) -> dict[str, Any]:
         """Prepare an operation-author task for a native host subagent, or return a ready cached lesson. Dispatch every returned action and submit the worker result before saving."""
-        learner = FastLearner(store)
-        lesson, hit = learner.learn(query, language=language, url=url, refresh=refresh)
+        learner = FastLearner(
+            store,
+            settings=tool_settings(config, asr_provider),
+            config=Path(config) if config else server_config,
+        )
+        lesson, hit = learner.learn(
+            query, language=language, url=url, refresh=refresh, source_platform=source_platform
+        )
         return learner.response(lesson, cache_hit=hit)
 
     @server.tool(
@@ -92,9 +130,20 @@ def create_server(store: FastStore, *, skill_root: Path | None = None) -> FastMC
         return {"lesson_id": lesson.id, "path": str(path), "status": status}
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
-    def tutorial_frame(lesson_id: str, step: int | None = None, cue_id: str | None = None) -> Image:
+    def tutorial_frame(
+        lesson_id: str,
+        step: int | None = None,
+        cue_id: str | None = None,
+        config: str | None = None,
+    ) -> Image:
         """Read a source frame by cue_id during authoring, or by step after the lesson is ready. Step numbers start at one; omit both selectors for the first ready step."""
-        path = capture_frame(store, store.current_lesson(lesson_id), step, cue_id=cue_id)
+        path = capture_frame(
+            store,
+            store.current_lesson(lesson_id),
+            step,
+            cue_id=cue_id,
+            settings=tool_settings(config),
+        )
         return Image(
             data=store.workspace.read_file_bytes(path, max_bytes=8 * 1024 * 1024), format="png"
         )

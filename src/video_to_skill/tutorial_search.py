@@ -2,30 +2,48 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import re
 import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import date, datetime
-from functools import wraps
+from functools import lru_cache, wraps
+from pathlib import Path
 from threading import Event
-from typing import Any, ParamSpec, TypeVar
+from typing import Any, Literal, ParamSpec, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
+import jieba
 import webvtt
 
+from video_to_skill.config import Settings, load_settings
 from video_to_skill.errors import ProcessingError, RateLimitedError, VideoToSkillError
 from video_to_skill.fast_models import (
     Cue,
     Tutorial,
     TutorialChapter,
+    bilibili_url,
     clean_text,
     normalize_query,
+    tutorial_platform,
+    tutorial_url,
     youtube_url,
 )
 from video_to_skill.fast_store import FastStore
+from video_to_skill.models import MaterializedSource, SourceDescriptor
+from video_to_skill.sources import BilibiliSourceAdapter
+from video_to_skill.transcript import (
+    Transcriber,
+    best_caption,
+    caption_quality,
+    explicit_asr_enabled,
+    load_transcriber,
+    prepare_asr_language,
+    transcribe,
+)
 from video_to_skill.utils import javascript_runtime, run_command
 
 ACTION_WORDS = re.compile(
@@ -84,6 +102,10 @@ RATE_LIMIT_MESSAGE = (
     "YouTube is rate limiting this connection (HTTP 429). Stop searching and try again later, "
     "or import the transcript from your browser with import-captions."
 )
+BILIBILI_RATE_LIMIT_MESSAGE = (
+    "Bilibili stopped this connection (HTTP 412/429). Pending requests were stopped; "
+    "try again later or import authorized timed captions with import-captions."
+)
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -106,6 +128,8 @@ def candidate_result(function: Callable[P, T]) -> Callable[P, T | None]:
 def inspect_candidates(
     entries: list[dict[str, Any]],
     inspect: Callable[[dict[str, Any]], Tutorial | None],
+    *,
+    stop_on_failure: bool = False,
 ) -> list[Tutorial]:
     stopped = Event()
 
@@ -115,7 +139,8 @@ def inspect_candidates(
         return inspect(entry)
 
     def stop_on_rate_limit(future: Future[Tutorial | None]) -> None:
-        if isinstance(future.exception(), RateLimitedError):
+        error = future.exception()
+        if error is not None and (stop_on_failure or isinstance(error, RateLimitedError)):
             stopped.set()
 
     with ThreadPoolExecutor(max_workers=2) as workers:
@@ -180,15 +205,134 @@ def ytdlp(arguments: list[str], *, timeout: int = 60) -> str:
     return result.stdout
 
 
+def bilibili_search_arguments(query: str) -> list[str]:
+    query = normalize_query(query)
+    return [
+        sys.executable,
+        "-m",
+        "yt_dlp",
+        "--ignore-config",
+        "--no-plugin-dirs",
+        "--no-warnings",
+        "--no-progress",
+        "--socket-timeout",
+        "15",
+        "--retries",
+        "0",
+        "--extractor-retries",
+        "0",
+        "--abort-on-error",
+        "--flat-playlist",
+        "--dump-single-json",
+        "--skip-download",
+        "--",
+        f"bilisearch8:{query}",
+    ]
+
+
+def bilibili_search_metadata(query: str) -> dict[str, Any]:
+    result = run_command(
+        bilibili_search_arguments(query),
+        timeout=60,
+        check=False,
+    )
+    if result.returncode:
+        if re.search(r"(?:HTTP(?: Error)?\s*|status(?: code)?[=: ]+)(412|429)\b", result.stderr):
+            raise RateLimitedError(BILIBILI_RATE_LIMIT_MESSAGE)
+        raise ProcessingError("Bilibili search failed; check network access and update yt-dlp")
+    data: dict[str, Any] = json.loads(result.stdout)
+    return data
+
+
+def fast_settings(config: Path | None = None, asr_provider: str | None = None) -> Settings:
+    settings = load_settings(config, asr_provider=asr_provider)
+    if "asr_provider" not in settings.model_fields_set:
+        settings = settings.model_copy(update={"asr_provider": "none"})
+    return settings
+
+
+@lru_cache(maxsize=1)
+def chinese_tokenizer() -> Any:
+    directory = Path.cwd() / ".video-to-skill" / "tokenizer"
+    directory.mkdir(parents=True, exist_ok=True)
+    jieba.setLogLevel(logging.WARNING)
+    tokenizer = jieba.Tokenizer()
+    tokenizer.tmp_dir = str(directory)
+    tokenizer.initialize()
+    return tokenizer
+
+
 def terms(value: str) -> set[str]:
-    return set(re.findall(r"[\w.]+", value.casefold())) - {
+    tokens = set(re.findall(r"[a-z0-9_.]+", value.casefold()))
+    for phrase in re.findall(r"[\u3400-\u9fff]+", value):
+        tokens.update(
+            token for token in chinese_tokenizer().cut_for_search(phrase) if len(token) > 1
+        )
+    return tokens - {
         "how",
         "to",
         "the",
         "a",
         "in",
         "tutorial",
+        "如何",
+        "怎么",
+        "教程",
+        "教学",
     }
+
+
+def rank_bilibili_source(query: str, source: SourceDescriptor, language: str) -> Tutorial | None:
+    duration = source.duration
+    if duration is None or not 20 <= duration <= 7200:
+        return None
+    versions, title_versions = version_evidence(query, source.title)
+    if versions and title_versions and not versions <= title_versions:
+        return None
+    query_terms = terms(query)
+    relevance = len(query_terms & terms(source.title)) / max(1, len(query_terms))
+    if relevance < 0.35:
+        return None
+    avid = str(source.metadata["avid"])
+    cid = int(source.metadata["cid"])
+    page = int(source.metadata["page"])
+    chapters = [
+        TutorialChapter(title=chapter.title, start=chapter.start, end=chapter.end or duration)
+        for chapter in source.chapters[:200]
+        if 0 <= chapter.start < (chapter.end or duration) <= duration
+    ]
+    score = relevance * 40
+    reasons = [f"Title matches {relevance:.0%} of query terms"]
+    if chapters:
+        score += 10
+        reasons.append(f"{len(chapters)} timestamped chapters")
+    if 60 <= duration <= 1200:
+        score += 10
+        reasons.append("Duration between 1 and 20 minutes")
+    if versions and versions <= title_versions:
+        score += 10
+        reasons.append("Requested version appears in the title")
+    uploaded = upload_date(source.metadata.get("upload_date"))
+    if uploaded:
+        reasons.append(f"Uploaded {uploaded.isoformat()}")
+    shown = platforms(source.title) or platforms(source.description or "")
+    return Tutorial(
+        video_id=avid if avid.startswith("BV") else f"av{avid}",
+        source_platform="bilibili",
+        avid=avid,
+        cid=cid,
+        page=page,
+        title=source.title,
+        creator=source.creator or "Unknown",
+        duration=duration,
+        language=language,
+        automatic=False,
+        chapters=chapters,
+        score=score,
+        reasons=reasons,
+        uploaded=uploaded.isoformat() if uploaded else None,
+        platforms=shown,
+    )
 
 
 def platforms(value: str) -> list[str]:
@@ -460,10 +604,15 @@ def caption_url(data: dict[str, Any], tutorial: Tutorial) -> str:
 
 
 class TutorialSearch:
-    def __init__(self, store: FastStore):
+    def __init__(self, store: FastStore, settings: Settings | None = None):
         self.store = store
+        selected = settings if settings is not None else fast_settings()
+        self.settings = selected.model_copy(update={"cache_root": store.root})
         self._tracks: dict[tuple[str, str], str] = {}
         self.warnings: list[str] = []
+
+    def resolve_language(self, language: str | None = None) -> str:
+        return self.settings.language if language is None else language
 
     def _metadata(self, url: str) -> dict[str, Any]:
         # 字幕检查不要求视频格式可下载; 仍然检查实际字幕内容。
@@ -481,7 +630,25 @@ class TutorialSearch:
         )
         return data
 
-    def inspect(self, query: str, url: str, language: str) -> Tutorial:
+    def inspect(self, query: str, url: str, language: str | None = None) -> Tutorial:
+        language = self.resolve_language(language)
+        url = tutorial_url(url)
+        if tutorial_platform(url) == "bilibili":
+            sources = BilibiliSourceAdapter().inspect(url, self.settings, batch=False)
+            if len(sources) != 1:
+                raise ProcessingError(
+                    "Select one Bilibili episode with a video URL and p parameter"
+                )
+            source = sources[0]
+            candidate = rank_bilibili_source(query, source, language)
+            if candidate is None:
+                raise ProcessingError("Video lacks query relevance or a suitable duration")
+            self.store.write(
+                "media",
+                self.store.key(["source", candidate.cache_identity]),
+                source.model_dump(mode="json"),
+            )
+            return candidate
         data = self._metadata(url)
         candidate = rank_metadata(query, data, language)
         if candidate is None:
@@ -491,11 +658,136 @@ class TutorialSearch:
         self._tracks[(candidate.video_id, candidate.language)] = caption_url(data, candidate)
         return candidate
 
+    def materialize(
+        self,
+        tutorial: Tutorial,
+        *,
+        need_media: bool,
+        refresh: bool = False,
+        for_transcription: bool = False,
+    ) -> MaterializedSource:
+        if tutorial.source_platform != "bilibili":
+            raise ProcessingError("This materialization path requires a Bilibili tutorial")
+        source_key = self.store.key(["source", tutorial.cache_identity])
+        cached = None if refresh else self.store.read("media", source_key)
+        if cached is None:
+            sources = BilibiliSourceAdapter().inspect(tutorial.url, self.settings, batch=False)
+            source = next(
+                (item for item in sources if int(item.metadata["cid"]) == tutorial.cid), None
+            )
+            if source is None:
+                raise ProcessingError("Bilibili inspection did not return the selected episode")
+            self.store.write("media", source_key, source.model_dump(mode="json"))
+        else:
+            source = SourceDescriptor.model_validate(cached)
+        media_mode: Literal["audio", "media"] = "audio" if for_transcription else "media"
+        materialized_key = self.store.key(
+            ["materialized", tutorial.cache_identity, media_mode]
+            if need_media
+            else ["materialized", tutorial.cache_identity, "captions", tutorial.language]
+        )
+        destination = self.store.path(
+            "media", self.store.key(["assets", tutorial.cache_identity]), ""
+        )
+        retained = None if refresh else self.store.read("media", materialized_key)
+        if retained is not None:
+            materialized = MaterializedSource.model_validate(retained)
+            if (
+                materialized.directory != destination
+                or int(materialized.source.metadata["cid"]) != tutorial.cid
+            ):
+                raise ProcessingError("Cached Bilibili materialization does not match its episode")
+            for path in materialized.caption_paths:
+                self.store.validate_artifact(path, max_bytes=2 * 1024 * 1024)
+            for media_path in (materialized.media_path, materialized.audio_path):
+                if media_path is not None:
+                    self.store.validate_artifact(
+                        media_path, max_bytes=self.settings.max_download_bytes
+                    )
+            if not need_media or materialized.media_path is not None:
+                return materialized
+        self.store.workspace.ensure_directory(destination)
+        settings = self.settings.model_copy(update={"language": tutorial.language})
+        if need_media:
+            materialized = BilibiliSourceAdapter().materialize_media(
+                source, destination, settings, mode=media_mode
+            )
+        else:
+            materialized = BilibiliSourceAdapter().materialize(
+                source, destination, settings, need_media=False
+            )
+        self.store.write("media", source_key, materialized.source.model_dump(mode="json"))
+        self.store.write("media", materialized_key, materialized.model_dump(mode="json"))
+        return materialized
+
     def captions(self, tutorial: Tutorial, *, refresh: bool = False) -> list[Cue]:
         imported = self.imported_captions(tutorial)
         if imported is not None:
             return imported
-        key = self.store.key(["captions", tutorial.video_id, tutorial.language])
+        if tutorial.source_platform == "bilibili":
+            selection_key = self.store.key(
+                ["caption-selection", tutorial.cache_identity, tutorial.language]
+            )
+            selection = None if refresh else self.store.read("media", selection_key)
+            if selection is not None:
+                tutorial.language = selection["language"]
+                tutorial.automatic = selection["automatic"]
+                tutorial.caption_origin = selection["origin"]
+                imported = self.imported_captions(tutorial)
+                if imported is not None:
+                    return imported
+            key = self.store.key(["captions", tutorial.cache_identity, tutorial.language])
+            cached = None if refresh else self.store.read("media", key)
+            if cached is not None:
+                return [Cue.model_validate(item) for item in cached]
+            materialized = self.materialize(tutorial, need_media=False, refresh=refresh)
+            segments, _, _ = best_caption(materialized, tutorial.language)
+            quality, _ = caption_quality(segments, tutorial.duration)
+            transcriber: Transcriber | None = None
+            if quality < 0.25 and explicit_asr_enabled(self.settings):
+                transcriber = load_transcriber(self.settings.asr_provider)
+                prepare_asr_language(
+                    materialized.source,
+                    self.settings.model_copy(update={"language": tutorial.language}),
+                    transcriber,
+                )
+                audio = self.materialize(tutorial, need_media=True, for_transcription=True)
+                materialized = audio.model_copy(
+                    update={
+                        "source": materialized.source,
+                        "caption_paths": materialized.caption_paths,
+                    }
+                )
+            segments, warnings = transcribe(
+                materialized,
+                self.settings.model_copy(update={"language": tutorial.language}),
+                transcriber=transcriber,
+            )
+            if not segments:
+                raise ProcessingError("Bilibili returned no timed transcript evidence")
+            self.warnings.extend(warnings)
+            tutorial.language = segments[0].language or "und"
+            tutorial.automatic = segments[0].origin.value in {"auto-caption", "asr"}
+            tutorial.caption_origin = segments[0].origin.value
+            cues = [
+                Cue(id=f"cue-{index + 1}", start=item.start, end=item.end, text=item.text)
+                for index, item in enumerate(segments)
+            ]
+            key = self.store.key(["captions", tutorial.cache_identity, tutorial.language])
+            self.store.write("media", key, [cue.model_dump(mode="json") for cue in cues])
+            selection = {
+                "language": tutorial.language,
+                "automatic": tutorial.automatic,
+                "origin": tutorial.caption_origin,
+            }
+            self.store.write("media", selection_key, selection)
+            self.store.write(
+                "media",
+                self.store.key(["caption-selection", tutorial.cache_identity, tutorial.language]),
+                selection,
+            )
+            return cues
+        key = self.store.key(["captions", tutorial.cache_identity, tutorial.language])
         cached = None if refresh else self.store.read("media", key)
         if cached is not None:
             return [Cue.model_validate(item) for item in cached]
@@ -521,46 +813,84 @@ class TutorialSearch:
         return cues
 
     def import_captions(
-        self, query: str, url: str, content: str, *, language: str = "auto"
+        self, query: str, url: str, content: str, *, language: str | None = None
     ) -> tuple[Tutorial, list[Cue]]:
         """Store a transcript read elsewhere, so learning needs no caption download."""
-        tutorial = self.inspect(normalize_query(query), url, language)
+        tutorial = self.inspect(normalize_query(query), url, self.resolve_language(language))
         return tutorial, self.cache_imported_captions(tutorial, content)
 
     def cache_imported_captions(self, tutorial: Tutorial, content: str) -> list[Cue]:
         cues = parse_transcript(content, tutorial.duration)
-        key = self.store.key(["captions", tutorial.video_id, tutorial.language])
+        key = self.store.key(["captions", tutorial.cache_identity, tutorial.language])
         payload = [cue.model_dump(mode="json") for cue in cues]
         encoded = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         if len(encoded) > 2 * 1024 * 1024:
             raise ProcessingError("Parsed captions exceed 2 MiB")
         self.store.write("media", key, payload)
-        origin_key = self.store.key(["caption-origin", tutorial.video_id, tutorial.language])
+        origin_key = self.store.key(["caption-origin", tutorial.cache_identity, tutorial.language])
         self.store.write("media", origin_key, "browser")
+        if tutorial.source_platform == "bilibili":
+            index_key = self.store.key(["caption-imports", tutorial.cache_identity])
+            languages = self.store.read("media", index_key) or []
+            self.store.write(
+                "media",
+                index_key,
+                [tutorial.language, *[item for item in languages if item != tutorial.language]],
+            )
+            tutorial.caption_origin = "imported-caption"
+            tutorial.automatic = False
         return cues
 
     def imported_captions(self, tutorial: Tutorial) -> list[Cue] | None:
-        origin_key = self.store.key(["caption-origin", tutorial.video_id, tutorial.language])
+        language = tutorial.language
+        if tutorial.source_platform == "bilibili":
+            languages = (
+                self.store.read(
+                    "media", self.store.key(["caption-imports", tutorial.cache_identity])
+                )
+                or []
+            )
+            if language not in languages:
+                if "auto" in languages:
+                    language = "auto"
+                elif language == "auto" and languages:
+                    language = languages[0]
+        origin_key = self.store.key(["caption-origin", tutorial.cache_identity, language])
         origin = self.store.read("media", origin_key)
         if origin is None:
             return None
         if origin != "browser":
             raise ProcessingError("Unknown imported caption origin")
-        key = self.store.key(["captions", tutorial.video_id, tutorial.language])
+        key = self.store.key(["captions", tutorial.cache_identity, language])
         payload = self.store.read("media", key)
         if not payload:
             raise ProcessingError("Imported captions are missing from the cache")
+        if tutorial.source_platform == "bilibili":
+            tutorial.language = language
+            tutorial.caption_origin = "imported-caption"
+            tutorial.automatic = False
         return [Cue.model_validate(item) for item in payload]
 
     def search(
-        self, query: str, *, language: str = "auto", limit: int = 3, refresh: bool = False
+        self,
+        query: str,
+        *,
+        language: str | None = None,
+        limit: int = 3,
+        refresh: bool = False,
+        source_platform: str = "youtube",
     ) -> tuple[list[Tutorial], bool]:
         self.warnings = []
+        language = self.resolve_language(language)
         query = normalize_query(query)
         if not 1 <= limit <= 5:
             raise ProcessingError("Search limit must be between 1 and 5")
         if not re.fullmatch(r"[A-Za-z0-9-]{2,40}", language):
             raise ProcessingError("Use auto or a caption language code")
+        if source_platform not in {"youtube", "bilibili"}:
+            raise ProcessingError("Source platform must be youtube or bilibili")
+        if source_platform == "bilibili":
+            return self._search_bilibili(query, language=language, limit=limit, refresh=refresh)
         key = self.store.key([query.casefold(), language, limit])
         cached = None if refresh else self.store.read("search", key)
         if cached is not None and self.store.fresh(cached, 7 * 86400):
@@ -656,3 +986,72 @@ class TutorialSearch:
             },
         )
         return selected, False
+
+    def _search_bilibili(
+        self, query: str, *, language: str, limit: int, refresh: bool
+    ) -> tuple[list[Tutorial], bool]:
+        key = self.store.key(["bilibili", query.casefold(), language, limit])
+        cached = None if refresh else self.store.read("search", key)
+        if cached is not None and self.store.fresh(cached, 7 * 86400):
+            return [Tutorial.model_validate(item) for item in cached["tutorials"]][
+                : min(limit, CAPTION_TARGET)
+            ], True
+        raw = bilibili_search_metadata(query)
+        entries: dict[str, dict[str, Any]] = {}
+        for entry in raw["entries"]:
+            target = entry.get("url") or entry.get("webpage_url") or entry["id"]
+            url = bilibili_url(str(target))
+            entries[url] = {"url": url}
+
+        def inspect(entry: dict[str, Any]) -> Tutorial | None:
+            sources = BilibiliSourceAdapter().inspect(entry["url"], self.settings, batch=False)
+            if len(sources) != 1:
+                raise ProcessingError("Bilibili search must resolve one selected episode")
+            candidate = rank_bilibili_source(query, sources[0], language)
+            if candidate is not None:
+                self.store.write(
+                    "media",
+                    self.store.key(["source", candidate.cache_identity]),
+                    sources[0].model_dump(mode="json"),
+                )
+            return candidate
+
+        candidates = inspect_candidates(list(entries.values())[:8], inspect, stop_on_failure=True)
+        candidates.sort(key=lambda item: (-(item.score + preference(query, item)), item.video_id))
+        assessed: list[Tutorial] = []
+        identities: set[str] = set()
+        for candidate in candidates[:CAPTION_TARGET]:
+            identity = self.store.key(candidate.cache_identity)
+            if identity in identities:
+                continue
+            identities.add(identity)
+            cues = self.captions(candidate, refresh=refresh)
+            score, reason = caption_score(cues, candidate.duration)
+            if score >= 12 and any(ACTION_WORDS.search(cue.text) for cue in cues):
+                origin_score = 5 if candidate.automatic else 20
+                candidate.score += score + origin_score
+                candidate.reasons.extend([str(candidate.caption_origin), reason])
+                if candidate.score >= 40:
+                    assessed.append(candidate)
+            if len(assessed) >= min(limit, CAPTION_TARGET):
+                break
+        assessed.sort(
+            key=lambda item: (
+                -round(item.score + preference(query, item), 1),
+                item.duration,
+                item.video_id,
+            )
+        )
+        if not assessed:
+            raise ProcessingError(
+                "No relevant Bilibili tutorial met the timed-evidence quality threshold"
+            )
+        self.store.write(
+            "search",
+            key,
+            {
+                "created_at": time.time(),
+                "tutorials": [item.model_dump(mode="json") for item in assessed],
+            },
+        )
+        return assessed, False

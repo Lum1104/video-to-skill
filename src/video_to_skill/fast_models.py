@@ -21,7 +21,7 @@ from video_to_skill.errors import ProcessingError
 from video_to_skill.url_security import has_sensitive_url_parameters
 
 CREDENTIAL = re.compile(
-    r"\b(?:authorization|api[_-]?key|token|cookie|password)\b[\"']*\s*[:=]\s*\S+"
+    r"\b(?:authorization|api[_-]?key|token|cookie|password|SESSDATA|bili_jct)\b[\"']*\s*[:=]\s*\S+"
     r"|\bBearer\s+[A-Za-z0-9._~+/-]+=*"
     r"|\b(?:sk-|gh[pousr]_)[A-Za-z0-9_-]{16,}\b",
     re.IGNORECASE,
@@ -73,6 +73,50 @@ def youtube_url(value: str) -> str:
     return f"https://www.youtube.com/watch?v={video_id}"
 
 
+def bilibili_url(value: str) -> str:
+    value = clean_text(value)
+    if re.fullmatch(r"BV[A-Za-z0-9]{10}|av[1-9][0-9]*", value):
+        value = f"https://www.bilibili.com/video/{value}"
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or parsed.username
+        or parsed.password
+        or parsed.port not in ({None, 80} if parsed.scheme == "http" else {None, 443})
+        or has_sensitive_url_parameters(value)
+        or parsed.fragment
+    ):
+        raise ProcessingError("Use a public HTTPS Bilibili video URL without credentials")
+    pages = parse_qs(parsed.query, keep_blank_values=True).get("p", [])
+    if len(pages) > 1 or (pages and not re.fullmatch(r"[1-9][0-9]*", pages[0])):
+        raise ProcessingError("Bilibili video part must be one positive page number")
+    if parsed.hostname == "b23.tv" and re.fullmatch(r"/[A-Za-z0-9]+/?", parsed.path):
+        page_query = f"?p={int(pages[0])}" if pages else ""
+        return f"https://b23.tv/{parsed.path.strip('/')}{page_query}"
+    if parsed.hostname not in {"bilibili.com", "www.bilibili.com", "m.bilibili.com"}:
+        raise ProcessingError("Use a Bilibili video URL, BV identifier, or av identifier")
+    matched = re.fullmatch(r"/video/(BV[A-Za-z0-9]{10}|av[1-9][0-9]*)/?", parsed.path)
+    if matched is None:
+        raise ProcessingError("Fast learning requires one Bilibili video or video part")
+    page = int(pages[0]) if pages else 1
+    return f"https://www.bilibili.com/video/{matched[1]}?p={page}"
+
+
+def tutorial_url(value: str) -> str:
+    if re.fullmatch(r"BV[A-Za-z0-9]{10}|av[1-9][0-9]*", value) or urlsplit(value).hostname in {
+        "bilibili.com",
+        "www.bilibili.com",
+        "m.bilibili.com",
+        "b23.tv",
+    }:
+        return bilibili_url(value)
+    return youtube_url(value)
+
+
+def tutorial_platform(value: str) -> Literal["youtube", "bilibili"]:
+    return "bilibili" if urlsplit(tutorial_url(value)).hostname != "www.youtube.com" else "youtube"
+
+
 class FastModel(BaseModel):
     model_config = ConfigDict(
         extra="forbid", allow_inf_nan=False, hide_input_in_errors=True, validate_default=True
@@ -97,7 +141,14 @@ class TutorialChapter(FastModel):
 
 
 class Tutorial(FastModel):
-    video_id: str = Field(pattern=r"^[A-Za-z0-9_-]{11}$")
+    video_id: str = Field(pattern=r"^(?:[A-Za-z0-9_-]{11}|BV[A-Za-z0-9]{10}|av[1-9][0-9]*)$")
+    source_platform: Literal["youtube", "bilibili"] = "youtube"
+    avid: str | None = Field(default=None, pattern=r"^(?:BV[A-Za-z0-9]{10}|[1-9][0-9]*)$")
+    cid: int | None = Field(default=None, gt=0)
+    page: int | None = Field(default=None, gt=0)
+    caption_origin: Literal["manual-caption", "auto-caption", "asr", "imported-caption"] | None = (
+        None
+    )
     title: Text
     creator: str = Field(max_length=300)
     duration: float = Field(gt=0, le=7200)
@@ -109,6 +160,21 @@ class Tutorial(FastModel):
     uploaded: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     platforms: list[str] = Field(default_factory=list, max_length=3)
 
+    @model_validator(mode="after")
+    def valid_platform_identity(self) -> Tutorial:
+        if self.source_platform == "youtube":
+            if not re.fullmatch(r"[A-Za-z0-9_-]{11}", self.video_id) or any(
+                value is not None for value in (self.avid, self.cid, self.page)
+            ):
+                raise ValueError("YouTube tutorials require a YouTube video identifier")
+        elif self.avid is None or self.cid is None or self.page is None:
+            raise ValueError("Bilibili tutorials require avid, cid, and page identity")
+        elif not re.fullmatch(r"BV[A-Za-z0-9]{10}|av[1-9][0-9]*", self.video_id):
+            raise ValueError("Bilibili tutorials require a BV or av identifier")
+        elif self.video_id != (self.avid if self.avid.startswith("BV") else f"av{self.avid}"):
+            raise ValueError("Bilibili video identifier must match its avid")
+        return self
+
     @field_validator("uploaded")
     @classmethod
     def valid_upload_date(cls, value: str | None) -> str | None:
@@ -119,6 +185,11 @@ class Tutorial(FastModel):
     @model_serializer(mode="wrap")
     def omit_unknown(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
+        if self.source_platform == "youtube":
+            for key in ("source_platform", "avid", "cid", "page"):
+                data.pop(key, None)
+        if self.caption_origin is None:
+            data.pop("caption_origin", None)
         return {
             key: value
             for key, value in data.items()
@@ -127,7 +198,16 @@ class Tutorial(FastModel):
 
     @property
     def url(self) -> str:
+        if self.source_platform == "bilibili":
+            return f"https://www.bilibili.com/video/{self.video_id}?p={self.page}"
         return f"https://www.youtube.com/watch?v={self.video_id}"
+
+    @property
+    def cache_identity(self) -> str | list[str | int]:
+        if self.source_platform == "bilibili":
+            assert self.cid is not None
+            return ["bilibili", self.cid]
+        return self.video_id
 
 
 class Cue(FastModel):
