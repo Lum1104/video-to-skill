@@ -10,7 +10,6 @@ import httpx
 import typer
 from platformdirs import user_cache_path
 
-from video_to_skill.authentication import browser_cookie_session
 from video_to_skill.errors import ProcessingError, VideoToSkillError
 from video_to_skill.fast_learn import FastLearner
 from video_to_skill.fast_models import OperationResult
@@ -119,39 +118,32 @@ def register_fast_commands(app: typer.Typer) -> None:
     ) -> None:
         """Prepare a native subagent task or reuse a validated operation."""
         store = FastStore(cache)
-        settings = fast_settings(config, asr_provider).model_copy(update={"cache_root": store.root})
-        probe = (
-            [url]
-            if url
-            else (["https://www.bilibili.com/"] if source_platform == "bilibili" else [])
+        learner = FastLearner(store, settings=fast_settings(config, asr_provider), config=config)
+        language = learner.search.resolve_language(language)
+        lesson, hit = learner.learn(
+            query, language=language, url=url, refresh=refresh, source_platform=source_platform
         )
-        with browser_cookie_session(settings, probe) as authenticated:
-            learner = FastLearner(store, settings=authenticated, config=config)
-            language = learner.search.resolve_language(language)
-            lesson, hit = learner.learn(
-                query, language=language, url=url, refresh=refresh, source_platform=source_platform
-            )
-            output = learner.response(lesson, cache_hit=hit)
-            if not lesson.ready:
-                output["resume"] = {
-                    "query": query,
-                    "language": language,
-                    "url": url,
-                    "source_platform": lesson.tutorial.source_platform,
-                    "asr_provider": asr_provider,
-                    "config": str(config) if config else None,
-                    "cache": str(store.root),
-                    "hud": hud,
-                    "headless": headless,
-                    "frames": frames,
-                    "save": save.value if save else None,
-                    "refresh": False,
-                }
-                typer.echo(json.dumps(output, ensure_ascii=False, indent=2))
-                return
-            if hud:
-                path = render_hud(store, lesson, frames=frames, settings=learner.settings)
-                output["hud"] = {"path": str(path), "opened": show_hud(path, headless=headless)}
+        output = learner.response(lesson, cache_hit=hit)
+        if not lesson.ready:
+            output["resume"] = {
+                "query": query,
+                "language": language,
+                "url": url,
+                "source_platform": lesson.tutorial.source_platform,
+                "asr_provider": asr_provider,
+                "config": str(config) if config else None,
+                "cache": str(store.root),
+                "hud": hud,
+                "headless": headless,
+                "frames": frames,
+                "save": save.value if save else None,
+                "refresh": False,
+            }
+            typer.echo(json.dumps(output, ensure_ascii=False, indent=2))
+            return
+        if hud:
+            path = render_hud(store, lesson, frames=frames, settings=learner.settings)
+            output["hud"] = {"path": str(path), "opened": show_hud(path, headless=headless)}
         if save:
             path, status = save_skill(store, lesson, host_skill_root(save))
             output["installation"] = {"path": str(path), "status": status}

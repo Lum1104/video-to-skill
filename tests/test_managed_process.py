@@ -4,6 +4,7 @@ import socket
 import subprocess
 import sys
 import threading
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, TextIO, cast
 
@@ -76,7 +77,8 @@ def test_managed_process_cleans_descendants_after_parent_exit(
                 with pytest.raises(subprocess.TimeoutExpired):
                     process.wait(timeout=0.05)
             process.stop_tree()
-            assert connection.recv(1) == b""
+            with suppress(ConnectionResetError):
+                assert connection.recv(1) == b""
         assert process.poll() is not None
     finally:
         process.stop_tree()

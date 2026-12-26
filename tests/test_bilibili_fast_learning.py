@@ -463,3 +463,44 @@ def test_bilibili_search_skips_invalid_entries_and_uncaptioned_candidate(
     results, hit = searcher.search("Blender 玻璃材质", source_platform="bilibili", language="zh")
     assert not hit
     assert [item.cid for item in results] == [202]
+
+
+def test_cached_learn_skips_cookie_session(tmp_path: Path) -> None:
+    store = FastStore(tmp_path / "fast")
+    query = "Blender 玻璃材质"
+    learner = FastLearner(store)
+    cached = learner.compile(
+        query,
+        tutorial(),
+        [Cue(id="cue-1", start=0, end=60, text="打开材质面板。")],
+        None,
+        mode="pending",
+    )
+    store.write(
+        "requests",
+        learner.request_key(query, "auto", None, "bilibili"),
+        {"lesson_id": cached.id},
+    )
+    config = tmp_path / "missing-cookie.toml"
+    config.write_text(
+        f'[video_to_skill]\ncookies_file = "{(tmp_path / "absent.txt").as_posix()}"\n',
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(
+        app,
+        [
+            "learn",
+            query,
+            "--cache",
+            str(store.root),
+            "--config",
+            str(config),
+            "--source-platform",
+            "bilibili",
+            "--json",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["cache_hit"] is True
+    assert payload["lesson_id"] == cached.id
