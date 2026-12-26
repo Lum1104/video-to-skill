@@ -1,5 +1,3 @@
-"""Deterministic product-level analysis-depth recommendation and budgets."""
-
 from __future__ import annotations
 
 import math
@@ -15,6 +13,7 @@ from video_to_skill.models import (
     InspectionCompleteness,
     SourceDescriptor,
     SourceKind,
+    SourcePlatform,
 )
 from video_to_skill.utils import stable_hash
 
@@ -125,7 +124,15 @@ def inspect_analysis_characteristics(
     chapters = sum(len(source.chapters) for source in ordered)
     duration_hours = total_duration / 3600
     chapter_density = chapters / duration_hours if duration_hours > 0 else float(chapters)
-    captioned = sum(bool(source.captions) for source in ordered)
+    inspection_captions = {
+        source.id: (
+            source.inspection_captions
+            if source.platform == SourcePlatform.BILIBILI and source.inspection_captions is not None
+            else source.captions
+        )
+        for source in ordered
+    }
+    captioned = sum(bool(inspection_captions[source.id]) for source in ordered)
     course_sources = sum(source.kind == SourceKind.COURSE for source in ordered)
     visual_sources = sum(_source_has_visual_signal(source) for source in ordered)
     unknown_durations = sum(source.duration is None for source in ordered)
@@ -172,7 +179,7 @@ def inspect_analysis_characteristics(
                             "extension": caption.extension,
                             "automatic": caption.automatic,
                         }
-                        for caption in source.captions
+                        for caption in inspection_captions[source.id]
                     ],
                     "visual_signal": _source_has_visual_signal(source),
                 }

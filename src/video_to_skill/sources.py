@@ -4,13 +4,23 @@ import ipaddress
 import json
 import mimetypes
 import re
+import shutil
 import socket
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from importlib.metadata import entry_points
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlparse
+from typing import Any, Literal
+from urllib.parse import parse_qs, urlparse
 
+from video_to_skill.authentication import bilibili_cookie_file, browser_cookie_session
+from video_to_skill.bilibili_backend import (
+    BilibiliBackend,
+    BilibiliBackendConfig,
+    BilibiliItem,
+)
 from video_to_skill.config import Settings
 from video_to_skill.errors import SourceError
 from video_to_skill.models import (
@@ -26,7 +36,15 @@ from video_to_skill.models import (
     SourceKind,
     SourcePlatform,
 )
+from video_to_skill.transcript import (
+    best_caption,
+    caption_quality,
+    explicit_asr_enabled,
+    load_transcriber,
+    prepare_asr_language,
+)
 from video_to_skill.utils import (
+    atomic_write_json,
     hash_file,
     javascript_runtime,
     require_program,
@@ -157,6 +175,8 @@ def _captions(data: dict[str, Any]) -> list[CaptionTrack]:
         if not isinstance(group, dict):
             continue
         for language, variants in group.items():
+            if language in {"danmaku", "live_chat"}:
+                continue
             usable = [raw for raw in variants or [] if isinstance(raw, dict)]
             if not usable:
                 continue
@@ -260,7 +280,9 @@ def source_cache_identity(source: SourceDescriptor) -> dict[str, Any]:
     return {
         "id": source.id,
         "platform": source.platform.value,
-        "canonical_url": source.canonical_url,
+        "canonical_url": (
+            None if source.platform == SourcePlatform.BILIBILI else source.canonical_url
+        ),
         "duration": source.duration,
         "chapters": [item.model_dump(mode="json") for item in source.chapters],
         "captions": [
@@ -422,8 +444,7 @@ class YtDlpSourceAdapter(SourceAdapter):
         return any(host == allowed or host.endswith(f".{allowed}") for allowed in self.hosts)
 
     def _base_args(self, settings: Settings) -> list[str]:
-        require_program(settings.yt_dlp)
-        args = [settings.yt_dlp, "--ignore-config", "--no-warnings"]
+        args = [require_program(settings.yt_dlp), "--ignore-config", "--no-warnings"]
         runtime = javascript_runtime()
         if runtime:
             args += ["--js-runtimes", runtime]
@@ -789,9 +810,276 @@ class YouTubeSourceAdapter(YtDlpSourceAdapter):
     hosts = ("youtube.com", "youtu.be")
 
 
-class BilibiliSourceAdapter(YtDlpSourceAdapter):
+def _bilibili_locator(locator: str) -> str:
+    if re.fullmatch(r"BV[A-Za-z0-9]{10}|av[1-9][0-9]*", locator):
+        return f"https://www.bilibili.com/video/{locator}"
+    return locator
+
+
+def _source_from_bilibili(item: BilibiliItem, index: int, count: int) -> SourceDescriptor:
+    if item.duration <= 0:
+        raise SourceError("Bilibili source metadata is missing a positive media duration")
+    page_values = parse_qs(urlparse(item.url).query).get("p", ["1"])
+    if len(page_values) != 1 or not re.fullmatch(r"[1-9][0-9]*", page_values[0]):
+        raise SourceError("Bilibili resolved source has an invalid page selector")
+    metadata: dict[str, Any] = {
+        "avid": item.avid,
+        "cid": item.cid,
+        "page": int(page_values[0]),
+        "bilibili_item": item.model_dump(mode="json"),
+        "caption_status": "uninspected",
+        "tags": list(item.tags),
+        "thumbnail": item.cover_url,
+    }
+    if item.pubdate > 0:
+        metadata["timestamp"] = item.pubdate
+        metadata["upload_date"] = datetime.fromtimestamp(item.pubdate, UTC).strftime("%Y%m%d")
+    return SourceDescriptor(
+        id=item.identity,
+        platform=SourcePlatform.BILIBILI,
+        kind=SourceKind.COURSE if count > 1 else SourceKind.VIDEO,
+        locator=item.url,
+        canonical_url=item.url,
+        title=(
+            f"{item.title} — {item.name}"
+            if item.title and item.name and item.name != item.title
+            else item.name or item.title
+        ),
+        creator=item.uploader or None,
+        description=item.description or None,
+        duration=item.duration or None,
+        playlist_title=item.display_group,
+        playlist_index=index if count > 1 else None,
+        inspection_captions=(),
+        metadata=metadata,
+    )
+
+
+class BilibiliSourceAdapter(SourceAdapter):
     platform = SourcePlatform.BILIBILI
     hosts = ("bilibili.com", "b23.tv")
+
+    def accepts(self, locator: str) -> bool:
+        parsed = urlparse(_bilibili_locator(locator))
+        host = parsed.hostname or ""
+        return (
+            parsed.scheme in {"https", "http"}
+            and parsed.username is None
+            and parsed.password is None
+            and any(host == allowed or host.endswith(f".{allowed}") for allowed in self.hosts)
+        )
+
+    @contextmanager
+    def _backend(
+        self, locator: str, settings: Settings, directory: Path
+    ) -> Iterator[BilibiliBackend]:
+        with (
+            browser_cookie_session(settings, [locator]) as authenticated,
+            bilibili_cookie_file(authenticated, directory) as cookies_file,
+            BilibiliBackend(
+                BilibiliBackendConfig(
+                    yt_dlp=settings.yt_dlp,
+                    ffmpeg=settings.ffmpeg,
+                    cookies_file=cookies_file,
+                    task_timeout=settings.command_timeout_seconds,
+                    max_download_bytes=settings.max_download_bytes,
+                    max_items=settings.max_course_items,
+                ),
+                directory,
+            ) as backend,
+        ):
+            yield backend
+
+    def inspect(
+        self, locator: str, settings: Settings, *, batch: bool | None = None
+    ) -> list[SourceDescriptor]:
+        directory = settings.cache_root.expanduser().resolve() / "bilibili-inspections"
+        with self._backend(locator, settings, directory) as backend:
+            items = backend.resolve(locator, batch=True if batch is None else batch)
+        sources = [
+            _source_from_bilibili(item, index, len(items))
+            for index, item in enumerate(items, start=1)
+        ]
+        for source in sources:
+            if (
+                source.duration is not None
+                and source.duration > settings.max_source_duration_seconds
+            ):
+                raise SourceError(
+                    f"Bilibili video '{source.title}' exceeds the configured duration limit"
+                )
+        return sources
+
+    @staticmethod
+    def _validated_item(source: SourceDescriptor) -> BilibiliItem:
+        item = BilibiliItem.model_validate(source.metadata["bilibili_item"])
+        if item.identity != source.id or item.url != source.locator:
+            raise SourceError("Bilibili source identity does not match its retained metadata")
+        return item
+
+    @staticmethod
+    def _reuse_retained_captions(source: SourceDescriptor, destination: Path) -> list[Path]:
+        paths: list[Path] = []
+        for track in source.captions:
+            if not track.filename or Path(track.filename).name != track.filename:
+                raise SourceError("Bilibili caption metadata has no safe retained filename")
+            path = destination / track.filename
+            if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+                raise SourceError("A retained Bilibili subtitle artifact is missing")
+            paths.append(path)
+        return paths
+
+    @staticmethod
+    def _download_captions(
+        backend: BilibiliBackend,
+        item: BilibiliItem,
+        source: SourceDescriptor,
+        destination: Path,
+        requested_language: str,
+    ) -> list[Path]:
+        subtitles = backend.download(item, mode="subtitle", language=requested_language)
+        caption_paths: list[Path] = []
+        tracks: list[CaptionTrack] = []
+        for artifact in subtitles.artifacts:
+            raw_language, language = artifact.raw_language, artifact.language
+            if not raw_language or not language or artifact.automatic is None:
+                raise SourceError("Bilibili subtitle artifact has no verified language or origin")
+            filename = artifact.path.name
+            target = destination / filename
+            if target.is_symlink():
+                raise SourceError("Bilibili subtitle destination cannot be a symbolic link")
+            shutil.copyfile(artifact.path, target)
+            caption_paths.append(target)
+            tracks.append(
+                CaptionTrack(
+                    language=language,
+                    raw_language=raw_language,
+                    extension="srt",
+                    automatic=artifact.automatic,
+                    name=artifact.name,
+                    filename=filename,
+                )
+            )
+        source.captions = tracks
+        source.metadata["caption_status"] = subtitles.subtitle_status
+        source.metadata["caption_request"] = requested_language
+        return caption_paths
+
+    def materialize_media(
+        self,
+        source: SourceDescriptor,
+        destination: Path,
+        settings: Settings,
+        *,
+        mode: Literal["audio", "media"] = "media",
+    ) -> MaterializedSource:
+        destination = destination.expanduser().resolve()
+        destination.mkdir(parents=True, exist_ok=True, mode=0o700)
+        item = self._validated_item(source)
+        with self._backend(source.locator, settings, destination / "bilibili") as backend:
+            downloaded = backend.download(item, mode=mode)
+            media_path = downloaded.media_path
+            if media_path is None:
+                raise SourceError("Bilibili did not produce the requested media artifact")
+        metadata_path = destination / "source-info.json"
+        atomic_write_json(metadata_path, source)
+        return MaterializedSource(
+            source=source,
+            directory=destination,
+            media_path=media_path,
+            metadata_path=metadata_path,
+            content_hash=stable_hash(
+                {
+                    "source": source_cache_identity(source),
+                    "mode": mode,
+                    "media_size": media_path.stat().st_size,
+                }
+            ),
+        )
+
+    def materialize(
+        self,
+        source: SourceDescriptor,
+        destination: Path,
+        settings: Settings,
+        *,
+        need_media: bool,
+    ) -> MaterializedSource:
+        destination = destination.expanduser().resolve()
+        destination.mkdir(parents=True, exist_ok=True, mode=0o700)
+        item = self._validated_item(source)
+        media_path: Path | None = None
+        with self._backend(source.locator, settings, destination / "bilibili") as backend:
+            reuse_captions = (
+                source.metadata.get("caption_status")
+                in {"available", "unavailable", "login_required"}
+                and source.metadata.get("caption_request") == settings.language
+            )
+            caption_paths = (
+                self._reuse_retained_captions(source, destination)
+                if reuse_captions
+                else self._download_captions(backend, item, source, destination, settings.language)
+            )
+            materialized = MaterializedSource(
+                source=source,
+                directory=destination,
+                caption_paths=caption_paths,
+                content_hash="pending",
+            )
+            captions, selected_path, _warnings = best_caption(materialized, settings.language)
+            score, _quality_warnings = caption_quality(captions, source.duration)
+            adequate = bool(captions and score >= 0.25)
+            source.metadata["bilibili_requires_asr"] = not adequate
+            if selected_path is not None:
+                source.language = captions[0].language if captions else None
+                source.captions = [
+                    track for track in source.captions if track.filename == selected_path.name
+                ]
+                caption_paths = [selected_path]
+            if not adequate and not explicit_asr_enabled(settings):
+                access = (
+                    "authorized account"
+                    if settings.cookies_file or settings.cookies_from_browser
+                    else "anonymous session"
+                )
+                detail = (
+                    "Bilibili requires login to expose this source's subtitles. "
+                    if source.metadata["caption_status"] == "login_required"
+                    else f"Bilibili returned no adequate speech subtitles for this {access}. "
+                )
+                raise SourceError(
+                    detail + "Configure asr_provider explicitly to authorize local transcription."
+                )
+            if need_media:
+                if not adequate:
+                    transcriber = load_transcriber(settings.asr_provider)
+                    prepare_asr_language(source, settings, transcriber)
+                mode: Literal["audio", "media"] = (
+                    "audio" if settings.visual_profile == "transcript" else "media"
+                )
+                downloaded = backend.download(item, mode=mode)
+                media_path = downloaded.media_path
+                if media_path is None:
+                    raise SourceError("Bilibili did not produce the requested media artifact")
+        metadata_path = destination / "source-info.json"
+        atomic_write_json(metadata_path, source)
+        content_hash = stable_hash(
+            {
+                "source": source_cache_identity(source),
+                "media_size": media_path.stat().st_size if media_path else None,
+                "captions": [
+                    {"name": path.name, "sha256": hash_file(path)} for path in caption_paths
+                ],
+            }
+        )
+        return MaterializedSource(
+            source=source,
+            directory=destination,
+            media_path=media_path,
+            caption_paths=caption_paths,
+            metadata_path=metadata_path,
+            content_hash=content_hash,
+        )
 
 
 def _is_public_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
