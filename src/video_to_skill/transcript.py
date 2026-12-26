@@ -253,7 +253,7 @@ class FasterWhisperTranscriber(Transcriber):
                 "No usable captions were found and faster-whisper is not installed. "
                 "Install `video-to-skill[asr]` or configure another transcriber."
             )
-        from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+        from faster_whisper import WhisperModel
 
         model = WhisperModel(settings.asr_model, device="auto", compute_type="auto")
         detected_language = None if language in {None, "auto"} else language

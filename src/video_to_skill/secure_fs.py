@@ -107,6 +107,16 @@ def _verify_windows_permissions(handle: int, expected: Any) -> None:
         raise OSError(errno.EACCES, "Filesystem did not enforce owner-only Windows permissions")
 
 
+def verify_private_file(descriptor: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle = msvcrt.get_osfhandle(descriptor)
+        _verify_windows_permissions(handle, _windows_private_descriptor(0o600))
+    elif os.fstat(descriptor).st_mode & 0o077:
+        raise PermissionError(errno.EACCES, "File must have owner-only permissions")
+
+
 def _windows_open(
     path: Path, *, access: int, creation: int, directory: bool, mode: int | None = None
 ) -> int:
@@ -306,7 +316,14 @@ def link(
         os.link(_child(src_dir_fd, src), _child(dst_dir_fd, dst), follow_symlinks=False)
 
 
-def chmod(path: str, mode: int, *, dir_fd: Directory, follow_symlinks: bool = False) -> None:
+def chmod(
+    path: str,
+    mode: int,
+    *,
+    dir_fd: Directory,
+    follow_symlinks: bool = False,
+    directory: bool = False,
+) -> None:
     if follow_symlinks:
         raise ValueError("Secure permission changes cannot follow symlinks")
     if isinstance(dir_fd, int):
@@ -336,7 +353,9 @@ def chmod(path: str, mode: int, *, dir_fd: Directory, follow_symlinks: bool = Fa
             wintypes.DWORD,
         ]
         kernel.SetFileInformationByHandle.restype = wintypes.BOOL
-        handle = _windows_open(_child(dir_fd, path), access=0xE0100, creation=3, directory=False)
+        handle = _windows_open(
+            _child(dir_fd, path), access=0xE0100, creation=3, directory=directory
+        )
         try:
             descriptor = _windows_private_descriptor(mode)
             win32security.SetSecurityInfo(

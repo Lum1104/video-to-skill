@@ -1,5 +1,3 @@
-"""Environment diagnostics with actionable capability reporting."""
-
 from __future__ import annotations
 
 import importlib.util
@@ -9,7 +7,7 @@ import sys
 from dataclasses import dataclass
 
 from video_to_skill.config import Settings
-from video_to_skill.utils import javascript_runtime
+from video_to_skill.utils import find_program, javascript_runtime
 
 
 @dataclass(frozen=True)
@@ -34,7 +32,7 @@ def run_diagnostics(settings: Settings) -> list[Diagnostic]:
         ("ffprobe", settings.ffprobe, True),
         ("yt-dlp", settings.yt_dlp, False),
     ):
-        resolved = shutil.which(program)
+        resolved = find_program(program)
         diagnostics.append(
             Diagnostic(
                 capability,

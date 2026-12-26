@@ -81,7 +81,7 @@ def test_cookie_file_is_snapshotted_without_modifying_the_user_file(
     user_cookie = tmp_path / "user-cookies.txt"
     content = "# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tFALSE\t0\tname\tvalue\n"
     user_cookie.write_text(content, encoding="utf-8")
-    settings = Settings(cookies_file=user_cookie)
+    settings = Settings(cookies_file=user_cookie, cache_root=tmp_path / "cache")
 
     with browser_cookie_session(settings, ["https://youtu.be/example"]) as prepared:
         assert prepared.cookies_file is not None
@@ -93,6 +93,7 @@ def test_cookie_file_is_snapshotted_without_modifying_the_user_file(
 
 def test_browser_cookie_session_fails_closed_without_a_cookie_jar(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.setattr(authentication, "require_program", lambda _program: "yt-dlp")
     monkeypatch.setattr(
@@ -109,7 +110,7 @@ def test_browser_cookie_session_fails_closed_without_a_cookie_jar(
     with (
         pytest.raises(Exception, match="Could not create the temporary"),
         browser_cookie_session(
-            Settings(cookies_from_browser="chrome"),
+            Settings(cookies_from_browser="chrome", cache_root=tmp_path / "cache"),
             ["https://www.youtube.com/watch?v=example"],
         ),
     ):
