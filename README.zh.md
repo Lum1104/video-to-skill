@@ -51,6 +51,8 @@ video-to-skill install
 
 直接丢给它 YouTube 视频/播放列表、B 站视频/合集、其他 `yt-dlp` 支持的链接，或者本地视频/音频文件都行：
 
+处理 Bilibili 前，先运行 `video-to-skill ensure-capability bilibili` 安装固定版本的独立 yutto 环境。分集、合集、登录授权、语音识别配置和验收要求见 [Bilibili 使用指南](docs/bilibili.md)。
+
 | 工具 | 调用方式 |
 | --- | --- |
 | Claude Code | `/video-to-skill https://www.youtube.com/playlist?list=...` |
@@ -79,7 +81,7 @@ video-to-skill install
 
 ### 学习具体的软件操作
 
-描述需要使用的软件和具体操作，必要时注明软件版本与操作系统。助手会搜索具有公开字幕的 YouTube 教程，再通过宿主的原生工具启动 subagent，结合相关证据整理操作步骤，并保留时间戳和来源引用。
+描述需要使用的软件和具体操作，必要时注明软件版本与操作系统。助手可以搜索 YouTube 或 Bilibili 教程，再通过宿主的原生工具启动 subagent，结合相关证据整理操作步骤，并保留时间戳和来源引用。命令行使用 `--source-platform bilibili` 选择 Bilibili 搜索，也可以通过 `--url` 指定视频和分集。字幕不可用时，需要明确配置语音识别才能继续。
 
 直接调用已经安装的 Skill：
 
