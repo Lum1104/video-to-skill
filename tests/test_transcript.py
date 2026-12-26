@@ -1,5 +1,8 @@
 from pathlib import Path
 
+import pytest
+
+from video_to_skill.errors import ProcessingError
 from video_to_skill.models import (
     MaterializedSource,
     SourceDescriptor,
@@ -91,3 +94,23 @@ def test_requested_language_wins_over_filename_order(tmp_path: Path) -> None:
     segments, selected, _warnings = best_caption(materialized, preferred_language="en")
     assert selected == english
     assert segments[0].text.startswith("English")
+
+
+def test_parse_caption_tolerates_zero_duration_youtube_vtt_and_wraps_errors(tmp_path: Path) -> None:
+    vtt = tmp_path / "auto.en.vtt"
+    vtt.write_text(
+        "WEBVTT\nKind: captions\nLanguage: en\n\n"
+        "00:00:00.000 --> 00:00:02.000\nHello world\n\n"
+        "00:00:02.000 --> 00:00:02.000\nHello world\n\n"
+        "00:00:02.000 --> 00:00:04.000\nNext line\n",
+        encoding="utf-8",
+    )
+    segments = parse_caption(
+        vtt, source_id="yt", language="en", origin=TranscriptOrigin.AUTO_CAPTION
+    )
+    assert [item.text for item in segments] == ["Hello world", "Next line"]
+
+    broken = tmp_path / "broken.vtt"
+    broken.write_text("NOT A VALID WEBVTT HEADER", encoding="utf-8")
+    with pytest.raises(ProcessingError, match="Malformed caption file"):
+        parse_caption(broken, source_id="yt", language="en", origin=TranscriptOrigin.MANUAL_CAPTION)

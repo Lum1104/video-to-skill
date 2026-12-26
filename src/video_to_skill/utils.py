@@ -1,5 +1,3 @@
-"""Small deterministic helpers and safe subprocess execution."""
-
 from __future__ import annotations
 
 import hashlib
@@ -8,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sysconfig
 import tempfile
 import unicodedata
 from collections.abc import Mapping, Sequence
@@ -18,7 +17,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 from video_to_skill.errors import DependencyError, ProcessingError
 
 _SECRET_RE = re.compile(
-    r"(?i)(authorization|api[_-]?key|token|cookie|password)([\"'=:\s]+)([^\s,;]+)"
+    r"(?i)(authorization|api[_-]?key|token|cookie|password|SESSDATA|bili_jct)([\"'=:\s]+)([^\s,;]+)"
 )
 
 
@@ -57,12 +56,12 @@ def timestamp_url(url: str | None, seconds: float) -> str | None:
     if not url:
         return None
     parsed = urlparse(url)
-    host = parsed.netloc.lower()
+    host = (parsed.hostname or "").lower()
     query = parse_qs(parsed.query, keep_blank_values=True)
-    if "youtube.com" in host or host == "youtu.be":
-        query["t"] = [str(max(0, int(seconds)))]
-        return urlunparse(parsed._replace(query=urlencode(query, doseq=True)))
-    if "bilibili.com" in host or host.endswith("b23.tv"):
+    if any(
+        host == domain or host.endswith("." + domain)
+        for domain in ("youtube.com", "youtu.be", "bilibili.com", "b23.tv")
+    ):
         query["t"] = [str(max(0, int(seconds)))]
         return urlunparse(parsed._replace(query=urlencode(query, doseq=True)))
     return url
@@ -78,8 +77,16 @@ def javascript_runtime() -> str | None:
     return next((name for name in ("deno", "node") if shutil.which(name)), None)
 
 
+def find_program(program: str) -> str | None:
+    if program == "yt-dlp":
+        # 在安装 Skill 的 Python 环境中查找脚本。
+        path = os.pathsep.join([sysconfig.get_path("scripts"), *os.get_exec_path()])
+        return shutil.which(program, path=path)
+    return shutil.which(program)
+
+
 def require_program(program: str) -> str:
-    resolved = shutil.which(program)
+    resolved = find_program(program)
     if not resolved:
         raise DependencyError(
             f"Required program '{program}' was not found on PATH. "
@@ -91,7 +98,7 @@ def require_program(program: str) -> str:
 def run_command(
     args: Sequence[str],
     *,
-    timeout: int,
+    timeout: float,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
     check: bool = True,

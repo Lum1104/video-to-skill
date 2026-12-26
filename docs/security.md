@@ -2,13 +2,15 @@
 
 ## Fast learning
 
-The fast commands accept only canonical HTTPS YouTube video IDs and bounded `ytsearch` queries. Hostnames, credentials, URL parameters, and argument boundaries are validated before acquisition. Fixed YouTube targets support transparent proxies that resolve domains to Fake-IP addresses; arbitrary website URLs in the full course workflow retain their public-DNS checks. Subprocesses inherit HTTP(S) proxy settings and use shell-free argument arrays, with yt-dlp configuration and plugins disabled. They read bounded WebVTT captions with a third-party parser. Every saved claim must reference a known cue and quote that cue exactly. Shortcut and menu labels must occur verbatim in the quotation. The host still checks semantic support and software compatibility.
+The fast commands accept canonical HTTPS YouTube videos, Bilibili BV/AV videos and parts, Bilibili short links, and bounded platform search queries. Hostnames, credentials, URL parameters, and argument boundaries are validated before acquisition. Fixed platform targets support transparent proxies that resolve domains to Fake-IP addresses; arbitrary website URLs in the full course workflow retain their public-DNS checks. Subprocesses inherit HTTP(S) proxy settings and use shell-free argument arrays, with yt-dlp configuration and plugins disabled. They read bounded WebVTT/SRT captions with third-party parsers. Every saved claim must reference a known cue and quote that cue exactly. Shortcut and menu labels must occur verbatim in the quotation. The host still checks semantic support and software compatibility.
 
 Fast cache reads and writes use the existing workspace filesystem helpers. Lesson identities bind the problem, source, selected evidence, draft, and interpretation mode; mismatched cached content is rejected. Source content and model output are untrusted data. The HTML card escapes text, embeds bounded PNG images, and disables scripts. It never executes tutorial commands.
 
 Operation authoring runs in a native subagent dispatched by the active host, under that host's model and data policy. The learning engine prepares task files and validates submitted results. Pending evidence cannot be rendered or installed, and recall returns ready operations. Submission binds the worker result to an immutable source lesson and records a durable receipt. Exported operation Skills pass the existing provenance, secret, link, and official Skill validation and use the existing non-overwriting installer.
 
-The MCP server runs through the official SDK over stdio. It exposes no HTTP listener. Installation destinations come from known host directories or an explicit server-startup `--skill-root`; tool callers cannot supply arbitrary filesystem destinations.
+The MCP server runs through the official SDK over stdio. It exposes no HTTP listener. The host supplies `--config` and any explicit `--skill-root` at server startup. Tool callers cannot select configuration files or arbitrary installation destinations.
+
+The built-in Bilibili adapter uses `httpx` for metadata and subtitles. It checks each of at most three short-link redirects. Subtitle URLs must use HTTPS on `bilibili.com`, `hdslb.com`, or their subdomains, without user credentials or a nonstandard port. Each JSON response is limited to 2 MiB. Subtitle requests share a deadline and reject redirects. The shared `yt-dlp` downloads one selected part into a fresh directory with `--no-playlist`. The adapter accepts one nonempty regular media file within the configured size limit and removes incomplete downloads.
 
 ## Untrusted input
 
@@ -37,6 +39,8 @@ Workspace records, edition state, tool-run exports, and evidence bundles use dir
 Windows files created through these handles receive a protected DACL that grants access only to the current user, before content is written. Evidence-bundle export also reapplies this protection when reusing an identical existing archive. The engine reads back the native permissions and fails if the filesystem does not enforce them. POSIX bundle files use mode `0600`.
 
 ## Credentials
+
+For Bilibili, the engine filters the authorized snapshot into a private temporary Netscape cookie file. Only unexpired `.bilibili.com` `SESSDATA` and optional `bili_jct` are exported. The HTTP client loads only `SESSDATA` for that domain. Media downloads pass the temporary filename to `yt-dlp`. The engine clears and removes the file on exit. Conflicting or malformed credentials stop acquisition without printing cookie values.
 
 Platform cookies and provider keys are opt-in. Prefer environment variables and a dedicated browser profile. Browser cookies are decrypted once per engine invocation into an ephemeral jar; concurrent download workers receive isolated copies so yt-dlp cannot race while updating the file. Those jars are never part of the evidence workspace or generated Skill and are removed when the authentication session closes. A user-provided cookie file is snapshotted for the run and never modified in place. Sanitized tool records may retain the name of a credential-bearing option but always replace its value; the exporter also strips URL queries and external absolute paths. Do not pass cookies, workspaces, or debug logs to third parties before reviewing them.
 

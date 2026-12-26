@@ -1,5 +1,3 @@
-"""Typed interchange models shared by acquisition, processing, and generation."""
-
 from __future__ import annotations
 
 import hashlib
@@ -185,6 +183,8 @@ class CaptionTrack(StrictModel):
     url: str | None = None
     automatic: bool = False
     name: str | None = None
+    raw_language: str | None = None
+    filename: str | None = None
 
 
 class SourceDescriptor(StrictModel):
@@ -202,6 +202,7 @@ class SourceDescriptor(StrictModel):
     playlist_index: int | None = Field(default=None, ge=1)
     chapters: list[Chapter] = Field(default_factory=list)
     captions: list[CaptionTrack] = Field(default_factory=list)
+    inspection_captions: tuple[CaptionTrack, ...] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
