@@ -1,5 +1,3 @@
-"""Command-line interface for deterministic video evidence processing."""
-
 from __future__ import annotations
 
 import json
@@ -55,7 +53,7 @@ from video_to_skill.investigation import (
     generate_contact_sheet,
 )
 from video_to_skill.maintenance import clean_cached_media
-from video_to_skill.models import AgentContext, EvidenceGap, VisualEvent
+from video_to_skill.models import AgentContext, EvidenceGap, SourcePlatform, VisualEvent
 from video_to_skill.pipeline import (
     default_workspace_path,
     extract_sources,
@@ -107,6 +105,7 @@ def _settings(
     analysis_depth: str | None = None,
     visual_profile: str | None = None,
     max_workers: int | None = None,
+    asr_provider: str | None = None,
 ) -> Settings:
     return load_settings(
         config,
@@ -115,6 +114,7 @@ def _settings(
         analysis_depth=analysis_depth,
         visual_profile=visual_profile,
         max_workers=max_workers,
+        asr_provider=asr_provider,
     )
 
 
@@ -313,6 +313,11 @@ def inspect_command(
         typer.echo(f"- {describe_source(item)}")
         if item.captions:
             route = "platform captions"
+        elif (
+            item.platform == SourcePlatform.BILIBILI
+            and item.metadata.get("caption_status") == "uninspected"
+        ):
+            route = "platform subtitles checked on acquire (explicit ASR required if unavailable)"
         else:
             try:
                 backend = load_transcriber(settings.asr_provider)
@@ -345,6 +350,12 @@ def extract(
         Path | None, typer.Option("--workspace", help="Evidence workspace path.")
     ] = None,
     config: Annotated[Path | None, typer.Option("--config")] = None,
+    asr_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--asr-provider", help="Explicit ASR: faster-whisper, whisperx, auto, or none."
+        ),
+    ] = None,
     language: Annotated[
         str | None,
         typer.Option(
@@ -379,6 +390,7 @@ def extract(
     try:
         settings = _settings(
             config,
+            asr_provider=asr_provider,
             language=language,
             output_language=output_language,
             analysis_depth=analysis_depth,
@@ -754,6 +766,12 @@ def run_workflow(
         ),
     ] = None,
     config: Annotated[Path | None, typer.Option("--config")] = None,
+    asr_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--asr-provider", help="Explicit ASR: faster-whisper, whisperx, auto, or none."
+        ),
+    ] = None,
     language: Annotated[
         str | None,
         typer.Option(
@@ -797,6 +815,7 @@ def run_workflow(
     try:
         settings = _settings(
             config,
+            asr_provider=asr_provider,
             language=language,
             output_language=output_language,
             analysis_depth=analysis_depth,
@@ -1261,9 +1280,9 @@ def uninstall(
 
 @app.command("ensure-capability")
 def ensure_capability_command(
-    name: Annotated[str, typer.Argument(help="asr, ocr, or diarization.")],
+    name: Annotated[str, typer.Argument(help="bilibili, asr, ocr, or diarization.")],
 ) -> None:
-    """Install an optional local capability into this Python environment when it is missing."""
+    """Install an optional capability; Bilibili uses an isolated, pinned yutto runtime."""
 
     from video_to_skill.capabilities import CAPABILITIES, capability_ready, ensure_capability
 

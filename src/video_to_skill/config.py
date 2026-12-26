@@ -1,5 +1,3 @@
-"""Layered, secret-free runtime configuration."""
-
 from __future__ import annotations
 
 import os
@@ -227,6 +225,7 @@ def load_settings(config_path: Path | None = None, **overrides: Any) -> Settings
         "VIDEO_TO_SKILL_ANALYSIS_DEPTH": ("analysis_depth", str),
         "VIDEO_TO_SKILL_VISUAL_PROFILE": ("visual_profile", str),
         "VIDEO_TO_SKILL_ASR_MODEL": ("asr_model", str),
+        "VIDEO_TO_SKILL_ASR_PROVIDER": ("asr_provider", str),
         "VIDEO_TO_SKILL_DIARIZE": (
             "diarize",
             lambda raw: raw.casefold() in {"1", "true", "yes", "on"},

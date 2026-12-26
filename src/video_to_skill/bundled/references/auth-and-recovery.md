@@ -5,6 +5,7 @@
 When a source requires login, negotiate authentication once for the run: offer a named browser/profile, a local Netscape `cookies.txt`, or public items only. Set `VIDEO_TO_SKILL_COOKIES_FROM_BROWSER` only for the engine invocation and never ask for an account password.
 
 - For browser auth, the engine decrypts cookies once into a private temporary snapshot and reuses isolated copies across workers, deleting them on exit. A supplied `cookies.txt` is snapshotted rather than modified in place.
+- For Bilibili, the authorized snapshot supplies a private per-run yutto profile. An anonymous subtitle-login requirement is reported explicitly; it does not prove the video has no subtitles. A user-authorized ASR workflow may transcribe accessible public media. Authentication errors, HTTP 412/429, and API errors stop acquisition and never trigger ASR.
 - On macOS, a keychain prompt may appear once. Repeated prompts during one invocation indicate a failed auth session—stop and report the failure instead of retrying endlessly.
 - Treat cookies, headers, tokens, expiring URLs, and browser snapshots as runtime secrets. Never quote them back, put them in task packets or logs, persist them in the workspace, or include them in the generated Skill.
 - The engine records sanitized tool provenance directly at subprocess/provider boundaries in SQLite. Use `tool-runs WORKSPACE` only when a maintainer needs the sanitized JSONL under `WORKSPACE/logs/`. Raw stdout/stderr, env vars, credentials, signed URLs, private paths, and tool records never enter the portable Skill.

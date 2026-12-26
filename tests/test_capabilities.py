@@ -125,5 +125,5 @@ def test_failed_installation_reports_the_command_to_run_by_hand(
 
 
 def test_unknown_capability_is_rejected() -> None:
-    with pytest.raises(ProcessingError, match="asr, diarization, ocr"):
+    with pytest.raises(ProcessingError, match="asr, bilibili, diarization, ocr"):
         capabilities.ensure_capability("vision")

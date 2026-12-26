@@ -51,6 +51,8 @@ If you installed an earlier release with `npx skills add`, run `video-to-skill i
 
 Pass a YouTube URL/playlist, Bilibili video/series, other `yt-dlp`-supported URL, or local video/audio file:
 
+For Bilibili, first run `video-to-skill ensure-capability bilibili` to install the pinned, isolated yutto runtime. See [Bilibili setup and acceptance](docs/bilibili.md) for supported inputs, authentication, explicit speech recognition, and verification requirements.
+
 | Host | Command |
 | --- | --- |
 | Claude Code | `/video-to-skill https://www.youtube.com/playlist?list=...` |
@@ -79,7 +81,7 @@ No second tutor Skill is needed.
 
 ### Learn a software operation
 
-Describe the application and operation you need help with, including the version and operating system when relevant. Your agent searches YouTube tutorials with publicly accessible captions, then dispatches a native subagent to organize the relevant evidence into an operation with timestamped references.
+Describe the application and operation you need help with, including the version and operating system when relevant. Your agent searches YouTube or Bilibili tutorials, then dispatches a native subagent to organize the relevant evidence into an operation with timestamped references. Use `--source-platform bilibili` for Bilibili search or `--url` for a specific video part. Speech recognition requires explicit configuration when usable captions are unavailable.
 
 Invoke the installed Skill:
 

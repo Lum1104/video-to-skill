@@ -1,5 +1,3 @@
-"""Shared URL credential detection for generated, shareable artifacts."""
-
 from __future__ import annotations
 
 import re
@@ -18,6 +16,7 @@ _SENSITIVE_URL_PARAMETER_NAMES = {
     "authorization",
     "awsaccesskeyid",
     "bearertoken",
+    "bilijct",
     "clientsecret",
     "credential",
     "credentials",
@@ -41,6 +40,7 @@ _SENSITIVE_URL_PARAMETER_NAMES = {
     "session",
     "sessionid",
     "sessiontoken",
+    "sessdata",
     "sig",
     "signature",
     "token",

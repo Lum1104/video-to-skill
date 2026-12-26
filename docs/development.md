@@ -394,7 +394,7 @@ uv run pytest --cov=video_to_skill
 uv run agentskills validate "$(pwd)"
 ```
 
-The normal suite uses recorded source metadata and synthetic media, never mutable live platform responses, private cookies, paid model APIs, or copyrighted media. Run live YouTube or Bilibili smoke tests separately with explicit credentials.
+The normal suite uses recorded source metadata and synthetic media, never mutable live platform responses, private cookies, paid model APIs, or copyrighted media. Run live YouTube or Bilibili smoke tests separately; use credentials only with explicit authorization. Bilibili has a pinned isolated yutto runtime installed with `video-to-skill ensure-capability bilibili`. Its [acceptance gates](bilibili.md#验收门槛) distinguish local protocol checks, regression checks, and real-platform evidence.
 
 ## Evaluation
 

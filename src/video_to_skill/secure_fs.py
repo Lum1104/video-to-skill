@@ -306,7 +306,14 @@ def link(
         os.link(_child(src_dir_fd, src), _child(dst_dir_fd, dst), follow_symlinks=False)
 
 
-def chmod(path: str, mode: int, *, dir_fd: Directory, follow_symlinks: bool = False) -> None:
+def chmod(
+    path: str,
+    mode: int,
+    *,
+    dir_fd: Directory,
+    follow_symlinks: bool = False,
+    directory: bool = False,
+) -> None:
     if follow_symlinks:
         raise ValueError("Secure permission changes cannot follow symlinks")
     if isinstance(dir_fd, int):
@@ -336,7 +343,9 @@ def chmod(path: str, mode: int, *, dir_fd: Directory, follow_symlinks: bool = Fa
             wintypes.DWORD,
         ]
         kernel.SetFileInformationByHandle.restype = wintypes.BOOL
-        handle = _windows_open(_child(dir_fd, path), access=0xE0100, creation=3, directory=False)
+        handle = _windows_open(
+            _child(dir_fd, path), access=0xE0100, creation=3, directory=directory
+        )
         try:
             descriptor = _windows_private_descriptor(mode)
             win32security.SetSecurityInfo(

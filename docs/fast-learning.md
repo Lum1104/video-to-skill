@@ -1,6 +1,6 @@
 # Learn an operation and keep it
 
-The fast commands accept a problem such as `Blender 4.3 glass dispersion`. They search YouTube, inspect actual captions, and prepare an evidence packet for a native host subagent. The host dispatches the worker, and the engine validates its result before making the operation available for cards, installation, and reuse. Use the [video and course workflow](../README.md#build-a-skill-from-videos-or-courses) to build Skills from complete source material.
+The fast commands accept a problem such as `Blender 4.3 glass dispersion`. They search YouTube or Bilibili, inspect actual transcripts, and prepare an evidence packet for a native host subagent. The host dispatches the worker, and the engine validates its result before making the operation available for cards, installation, and reuse. Use the [video and course workflow](../README.md#build-a-skill-from-videos-or-courses) to build Skills from complete source material.
 
 ## Installation
 
@@ -9,13 +9,15 @@ pip install video-to-skill
 video-to-skill --help
 ```
 
-Python 3.11–3.13 is required. FFmpeg is required for video frames. YouTube extraction also requires Deno 2.3+ or Node.js 22+ on PATH; the accompanying JavaScript support package is installed automatically. The MCP SDK and WebVTT parser are installed with the package. Search and caption learning need network access and publicly accessible captions. Authoring requires a host with native subagent tools, such as Claude Code or Codex. The fast path does not import browser cookies or start ASR.
+Python 3.11–3.13 is required. FFmpeg is required for video frames. YouTube extraction also requires Deno 2.3+ or Node.js 22+ on PATH; the accompanying JavaScript support package is installed automatically. Bilibili requires `video-to-skill ensure-capability bilibili`, which installs a pinned yutto runtime in a separate environment. The MCP SDK, SRT and WebVTT parsers are installed with the package. Authoring requires a host with native subagent tools, such as Claude Code or Codex. Bilibili authentication is opt-in through configuration; speech recognition requires an explicit `asr_provider` setting or `--asr-provider`. See [Bilibili setup and acceptance](bilibili.md).
 
 ## Commands
 
 ```bash
 video-to-skill search "Blender 4.3 glass dispersion" --language en --limit 3
 video-to-skill learn "Blender 4.3 glass dispersion" --url CHOSEN_URL --json
+video-to-skill search "Blender 倒角工具" --source-platform bilibili --language zh
+video-to-skill learn "Blender 倒角工具" --source-platform bilibili --language zh --json
 ```
 
 When learning returns `actions-required`, the host dispatches the returned `operation-author` action to a native subagent. The worker reads `task.json`, `packet.json`, and `result-schema.json` at `task_path`, writes the result to the specified output path, and submits it:
@@ -35,7 +37,7 @@ video-to-skill install-helper --host codex
 video-to-skill mcp
 ```
 
-All fast commands accept `--cache DIRECTORY`. `save` and `install-helper` accept `--project` for the current project's Skill directory. `learn --url HTTPS_YOUTUBE_VIDEO_URL` selects a specific video; relevance, duration, and captions are still checked. Use `--refresh` on `search` or `learn` to acquire current evidence.
+All fast commands accept `--cache DIRECTORY`. `save` and `install-helper` accept `--project` for the current project's Skill directory. `learn --url VIDEO_URL` selects a specific YouTube video or Bilibili part, including BV/AV identifiers and short links; relevance, duration, and transcript evidence are still checked. `--source-platform` selects the search platform and defaults to `youtube`. Chinese query matching uses jieba tokenization. Use `--refresh` on `search` or `learn` to acquire current evidence. Pass `--config` for explicit Bilibili authentication, speech recognition, and resource limits. Omitted CLI and MCP language arguments inherit the configured language; an explicit `auto` overrides it with automatic language selection.
 
 ## Import a browser transcript
 
@@ -70,13 +72,17 @@ Authoring runs through the host's existing model session and native subagent too
 
 Search retrieves up to eight YouTube results and filters weak title matches before inspecting candidates using two workers. It rejects live videos, unavailable requested languages, unsuitable durations, and mismatched explicit versions. It ranks candidates using caption provenance, chapter markers, duration, query terms, upload date and operating system, then reads captions one video at a time and adds observed caption coverage and operation density. It checks the first three candidates, stopping once the requested number is usable. If those three are unusable, it continues until it finds a usable candidate. At most three results are returned, including when `--limit` is larger.
 
+Bilibili search retrieves up to eight entries, resolves their actual part metadata, and matches both the overall video title and the part title. It examines caption evidence for at most three ranked candidates and returns at most three usable results. Search requests disable retries and have bounded timeouts. A failed acquisition stops pending candidates immediately; a login requirement is reported explicitly. Speech recognition runs only when explicitly configured and the public media is accessible. Bilibili search does not return partial results after an acquisition error.
+
 Recent videos and videos matching the requested macOS, Windows or Linux system receive ranking bonuses. System evidence uses the title, then tags, then the description when earlier sources do not name a system. Results include upload dates and warnings for older videos, mismatched systems or missing system information. Caption addresses from the inspection are reused immediately and never written to cache. Scores equal to one decimal place prefer the shorter tutorial. Returned videos must pass the content threshold.
 
-HTTP 429 stops new requests, including queued metadata inspections. Already running inspections may finish. When some captions were usable before the block, search returns those results with a top-level `warnings` list and does not cache the partial search. CLI, MCP and learning responses expose this warning. Stop requesting more tutorials when it appears. A blocked search with no usable results raises a rate-limit error.
+For YouTube, HTTP 429 stops new requests, including queued metadata inspections. Already running inspections may finish. When some captions were usable before the block, search returns those results with a top-level `warnings` list and does not cache the partial search. CLI, MCP and learning responses expose this warning. Stop requesting more tutorials when it appears. A blocked search with no usable results raises a rate-limit error.
 
 The host shows the source information and passes the chosen or user-supplied URL to `learn --url` or `learn_operation`. Self-started learning requires one confirmation that explains the extra agent usage. An explicit learning request, existing approval for that operation or `VIDEO_TO_SKILL_AUTO_LEARN=1` permits continuation without another question. Recall and search can run without confirmation.
 
 These signals help find usable tutorials; they do not certify creator expertise or technical correctness. The card preserves attribution so the host can inspect the supporting segment.
+
+The operation card, Markdown reference, and exported provenance retain the caption source: `manual-caption`, `auto-caption`, `asr`, or `imported-caption`. Historical records without that field display `not recorded`; the engine does not assign an origin to missing evidence.
 
 ## Screen cards
 
@@ -86,7 +92,7 @@ Agents that work through the screen, including Skydive, can read the local opera
 
 The card is a local HTML page with large text, high contrast, highlighted shortcuts, timestamp links, and up to three operation frames. Every supported menu, verification, and recovery field is visible immediately, with separate colored labels. Absent fields are omitted and explained once in the footer. Clicking a frame opens the full image. No server, remote fonts, scripts, or analytics are needed.
 
-Frames are acquired from short ranges around operation timestamps, decoded with FFmpeg, and stored as PNGs. A card's frames share one video inspection. Images retain their native resolution up to 1920 × 1080; smaller sources are not enlarged. Each image records its actual capture time. Actual transfer time depends on YouTube formats and seeking. `--no-frames` produces a text card. `--headless`, CI, and SSH sessions generate the card without opening a window. An interactive macOS session opens the default browser; Linux requires a graphical display.
+YouTube frames are acquired from short ranges around operation timestamps. Bilibili frames come from the cached local video of the selected part. FFmpeg decodes both to PNG. Images retain their native resolution up to 1920 × 1080; smaller sources are not enlarged. Each image records its actual capture time, source platform, and part identity. `--no-frames` produces a text card. `--headless`, CI, and SSH sessions generate the card without opening a window. An interactive macOS session opens the default browser; Linux requires a graphical display.
 
 ## MCP setup
 
@@ -158,7 +164,7 @@ Default storage uses the platform's `video-to-skill/fast` cache directory. Files
 
 Skills are installed under `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`, or `~/.copilot/skills`. Packages contain `SKILL.md`, `reference.md`, `provenance.json`, and any retained sparse frame assets. The normal provenance, secret, link, and official Skill validation runs before installation. Identical content is reused. Different existing content, including human edits, produces a conflict and is preserved.
 
-Remote input is limited to canonical HTTPS YouTube video IDs and bounded `ytsearch` queries. Arbitrary hosts, IP addresses, credentials, and option injection are rejected before acquisition. Accepted video links are normalized to the fixed host and video ID; other nonsensitive URL parameters are removed. These fixed YouTube destinations work with transparent proxies that return Fake-IP addresses. Inherited HTTP(S) proxy environment settings remain available to yt-dlp. The existing public-DNS checks still apply to arbitrary website URLs in the full course workflow. Local yt-dlp configuration and plugins are disabled. Source metadata, captions, and model output remain untrusted. They never become commands to execute. The HUD escapes text and disables scripts through its content security policy.
+Remote input is limited to canonical HTTPS YouTube video IDs, supported Bilibili video and short links, and bounded `ytsearch` or `bilisearch` queries. Arbitrary hosts, IP addresses, credentials, and option injection are rejected before acquisition. Accepted video links are normalized to their fixed host and video identity; Bilibili links retain the selected part. Short-link redirects must remain within the supported Bilibili destinations. These fixed YouTube destinations work with transparent proxies that return Fake-IP addresses. Inherited HTTP(S) proxy environment settings remain available to yt-dlp. The existing public-DNS checks still apply to arbitrary website URLs in the full course workflow. Local yt-dlp configuration and plugins are disabled. Bilibili acquisition runs through the isolated, authenticated local yutto service described in [Bilibili setup and acceptance](bilibili.md). Source metadata, captions, and model output remain untrusted. They never become commands to execute. The HUD escapes text and disables scripts through its content security policy.
 
 ## Verification
 

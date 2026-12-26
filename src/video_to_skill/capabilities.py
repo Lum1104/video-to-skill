@@ -1,5 +1,3 @@
-"""Install optional local capabilities into the environment that runs the engine."""
-
 from __future__ import annotations
 
 import json
@@ -18,6 +16,7 @@ from urllib.request import url2pathname
 from platformdirs import user_cache_path
 
 from video_to_skill import __version__
+from video_to_skill.bilibili_runtime import install_yutto, yutto_ready
 from video_to_skill.errors import DependencyError, ProcessingError
 from video_to_skill.utils import stable_hash
 
@@ -34,6 +33,7 @@ class Capability(NamedTuple):
 
 
 CAPABILITIES: Final[dict[str, Capability]] = {
+    "bilibili": Capability("bilibili", (), "Bilibili acquisition (isolated yutto runtime)"),
     "asr": Capability("asr", ("faster_whisper",), "local speech recognition"),
     "ocr": Capability("ocr", ("rapidocr", "onnxruntime"), "local OCR"),
     "diarization": Capability("diarization", ("whisperx",), "speaker diarization"),
@@ -52,6 +52,8 @@ def _capability(name: str) -> Capability:
 def capability_ready(name: str) -> bool:
     """Import the capability's modules in a bounded child process."""
 
+    if name.casefold() == "bilibili":
+        return yutto_ready()
     script = (
         "import importlib\n"
         f"for module in {json.dumps(_capability(name).imports)}:\n"
@@ -141,6 +143,8 @@ def _environment_lock() -> Iterator[None]:
 def ensure_capability(name: str) -> str:
     """Make an optional capability importable; return `ready` or `installed`."""
 
+    if name.casefold() == "bilibili":
+        return install_yutto()
     capability = _capability(name)
     if capability_ready(name):
         return "ready"
