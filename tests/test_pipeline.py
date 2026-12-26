@@ -6,6 +6,7 @@ import pytest
 from video_to_skill import authentication as authentication_module
 from video_to_skill import pipeline as pipeline_module
 from video_to_skill.config import Settings
+from video_to_skill.errors import DependencyError
 from video_to_skill.models import (
     AgentObservation,
     CaptionTrack,
@@ -632,7 +633,7 @@ def test_missing_asr_fails_before_remote_download(tmp_path: Path) -> None:
         visual_profile="adaptive",
         max_workers=1,
     )
-    with pytest.raises(Exception, match="All sources failed"):
+    with pytest.raises(DependencyError, match="ASR is disabled"):
         extract_sources(
             ["fixture://no-captions"],
             settings,
