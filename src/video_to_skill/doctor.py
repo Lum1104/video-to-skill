@@ -1,5 +1,3 @@
-"""Environment diagnostics with actionable capability reporting."""
-
 from __future__ import annotations
 
 import importlib.util
@@ -8,6 +6,7 @@ import shutil
 import sys
 from dataclasses import dataclass
 
+from video_to_skill.bilibili_runtime import YUTTO_REVISION, runtime_directory, yutto_ready
 from video_to_skill.config import Settings
 from video_to_skill.utils import javascript_runtime
 
@@ -44,6 +43,16 @@ def run_diagnostics(settings: Settings) -> list[Diagnostic]:
             )
         )
     runtime = javascript_runtime()
+    bilibili = yutto_ready()
+    diagnostics.append(
+        Diagnostic(
+            "bilibili",
+            "ok" if bilibili else "optional",
+            f"yutto {YUTTO_REVISION} at {runtime_directory()}"
+            if bilibili
+            else "run `video-to-skill ensure-capability bilibili`",
+        )
+    )
     diagnostics.append(
         Diagnostic(
             "javascript runtime",
