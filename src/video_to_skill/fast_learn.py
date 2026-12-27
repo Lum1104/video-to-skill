@@ -145,11 +145,7 @@ class FastLearner:
             if original_id != lesson.id:
                 self.store.replace_requests(original_id, lesson.id)
             return lesson, True
-        probe = (
-            [url]
-            if url
-            else (["https://www.bilibili.com/"] if source_platform == "bilibili" else [])
-        )
+        probe = [url or "https://www.bilibili.com/"] if source_platform == "bilibili" else []
         with browser_cookie_session(self.search.settings, probe) as authenticated:
             previous_settings = self.search.settings
             self.search.settings = authenticated

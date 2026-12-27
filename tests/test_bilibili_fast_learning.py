@@ -504,3 +504,49 @@ def test_cached_learn_skips_cookie_session(tmp_path: Path) -> None:
     payload = json.loads(result.stdout)
     assert payload["cache_hit"] is True
     assert payload["lesson_id"] == cached.id
+
+
+def test_bilibili_refresh_with_regional_language_preserves_imported_captions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FastStore(tmp_path / "fast")
+    searcher = TutorialSearch(store)
+    imported_tutorial = tutorial().model_copy(update={"language": "zh"})
+    imported = searcher.cache_imported_captions(
+        imported_tutorial, "0:00 打开材质面板。\n0:30 调整玻璃粗糙度。"
+    )
+
+    def unexpected_materialize(*_args: object, **_kwargs: object) -> MaterializedSource:
+        raise AssertionError("Refresh must not overwrite or re-fetch matching imported captions")
+
+    monkeypatch.setattr(searcher, "materialize", unexpected_materialize)
+    requested = tutorial().model_copy(update={"language": "zh-CN"})
+    cues = searcher.captions(requested, refresh=True)
+    assert cues == imported
+    assert requested.language == "zh"
+    assert requested.caption_origin == "imported-caption"
+    assert not requested.automatic
+
+
+def test_youtube_learn_with_url_does_not_open_cookie_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FastStore(tmp_path / "fast")
+    settings = Settings(cookies_file=tmp_path / "absent.txt", cache_root=store.root)
+    learner = FastLearner(store, settings=settings)
+    yt = Tutorial(
+        video_id="aqz-KE-bpKQ",
+        title="Blender glass material",
+        creator="Creator",
+        duration=60,
+        language="en",
+        automatic=False,
+    )
+    cues = [Cue(id="cue-1", start=0, end=30, text="Click Material Properties and set IOR.")]
+    monkeypatch.setattr(learner.search, "inspect", lambda *_args, **_kwargs: yt)
+    monkeypatch.setattr(learner.search, "captions", lambda *_args, **_kwargs: cues)
+    lesson, hit = learner.learn(
+        "Blender glass material", url="https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+    )
+    assert not hit
+    assert lesson.tutorial.video_id == "aqz-KE-bpKQ"

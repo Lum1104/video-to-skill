@@ -22,7 +22,11 @@ import webvtt
 from platformdirs import user_cache_path
 
 from video_to_skill.authentication import browser_cookie_session
-from video_to_skill.bilibili_backend import BilibiliBackendError, is_bilibili_rate_limit
+from video_to_skill.bilibili_backend import (
+    BilibiliBackendError,
+    caption_language_matches,
+    is_bilibili_rate_limit,
+)
 from video_to_skill.config import Settings, load_settings
 from video_to_skill.errors import (
     DependencyError,
@@ -801,6 +805,9 @@ class TutorialSearch:
             raise ProcessingError("Bilibili returned no timed transcript evidence")
         self.warnings.extend(warnings)
         tutorial.language = segments[0].language or "und"
+        imported = self.imported_captions(tutorial)
+        if imported is not None:
+            return imported
         tutorial.automatic = segments[0].origin.value in {"auto-caption", "asr"}
         tutorial.caption_origin = segments[0].origin.value
         cues = [
@@ -895,7 +902,17 @@ class TutorialSearch:
                 or []
             )
             if language not in languages:
-                if "auto" in languages:
+                matched = next(
+                    (
+                        candidate
+                        for candidate in languages
+                        if caption_language_matches(candidate, candidate, language)
+                    ),
+                    None,
+                )
+                if matched is not None:
+                    language = matched
+                elif "auto" in languages:
                     language = "auto"
                 elif language == "auto" and languages:
                     language = languages[0]

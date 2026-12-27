@@ -940,26 +940,33 @@ class BilibiliSourceAdapter(SourceAdapter):
         subtitles = backend.download(item, mode="subtitle", language=requested_language)
         caption_paths: list[Path] = []
         tracks: list[CaptionTrack] = []
-        for artifact in subtitles.artifacts:
-            raw_language, language = artifact.raw_language, artifact.language
-            if not raw_language or not language or artifact.automatic is None:
-                raise SourceError("Bilibili subtitle artifact has no verified language or origin")
-            filename = artifact.path.name
-            target = destination / filename
-            if target.is_symlink():
-                raise SourceError("Bilibili subtitle destination cannot be a symbolic link")
-            shutil.copyfile(artifact.path, target)
-            caption_paths.append(target)
-            tracks.append(
-                CaptionTrack(
-                    language=language,
-                    raw_language=raw_language,
-                    extension="srt",
-                    automatic=artifact.automatic,
-                    name=artifact.name,
-                    filename=filename,
+        temp_dirs = {artifact.path.parent for artifact in subtitles.artifacts}
+        try:
+            for artifact in subtitles.artifacts:
+                raw_language, language = artifact.raw_language, artifact.language
+                if not raw_language or not language or artifact.automatic is None:
+                    raise SourceError(
+                        "Bilibili subtitle artifact has no verified language or origin"
+                    )
+                filename = artifact.path.name
+                target = destination / filename
+                if target.is_symlink():
+                    raise SourceError("Bilibili subtitle destination cannot be a symbolic link")
+                shutil.copyfile(artifact.path, target)
+                caption_paths.append(target)
+                tracks.append(
+                    CaptionTrack(
+                        language=language,
+                        raw_language=raw_language,
+                        extension="srt",
+                        automatic=artifact.automatic,
+                        name=artifact.name,
+                        filename=filename,
+                    )
                 )
-            )
+        finally:
+            for directory in temp_dirs:
+                shutil.rmtree(directory, ignore_errors=True)
         source.captions = tracks
         source.metadata["caption_status"] = subtitles.subtitle_status
         source.metadata["caption_request"] = requested_language
