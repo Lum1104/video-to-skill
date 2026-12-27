@@ -10,7 +10,7 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import urlparse
 
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -22,7 +22,12 @@ from video_to_skill.errors import ProcessingError
 from video_to_skill.models import JobState, SourceDescriptor
 from video_to_skill.templates import template_for_language
 from video_to_skill.url_security import UrlParameterLimitError, has_sensitive_url_parameters
-from video_to_skill.utils import atomic_write_json, atomic_write_text, format_timestamp
+from video_to_skill.utils import (
+    atomic_write_json,
+    atomic_write_text,
+    format_timestamp,
+    timestamp_url,
+)
 
 if TYPE_CHECKING:
     from video_to_skill.workspace import Workspace
@@ -1356,19 +1361,7 @@ def validate_blueprint_against_workspace(
 
 
 def _timestamp_url(url: str | None, seconds: float) -> str | None:
-    if not url:
-        return None
-    parsed = urlparse(url)
-    host = parsed.netloc.casefold()
-    if "youtube.com" in host or "youtu.be" in host:
-        query = dict(parse_qsl(parsed.query, keep_blank_values=True))
-        query["t"] = str(int(seconds))
-        return urlunparse(parsed._replace(query=urlencode(query)))
-    if "bilibili.com" in host:
-        query = dict(parse_qsl(parsed.query, keep_blank_values=True))
-        query["t"] = str(int(seconds))
-        return urlunparse(parsed._replace(query=urlencode(query)))
-    return url
+    return timestamp_url(url, seconds)
 
 
 def _source_map(blueprint: CourseSkillBlueprint) -> dict[str, CourseSkillSource]:

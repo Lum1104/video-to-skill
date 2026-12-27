@@ -124,6 +124,7 @@ def test_failed_installation_reports_the_command_to_run_by_hand(
     assert not list((tmp_path / "cache" / "locks").iterdir())
 
 
-def test_unknown_capability_is_rejected() -> None:
+@pytest.mark.parametrize("name", ["vision", "bilibili"])
+def test_unknown_capability_is_rejected(name: str) -> None:
     with pytest.raises(ProcessingError, match="asr, diarization, ocr"):
-        capabilities.ensure_capability("vision")
+        capabilities.ensure_capability(name)

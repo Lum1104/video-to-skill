@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import time
 from pathlib import Path
 from typing import Any
 
+from video_to_skill import secure_fs
 from video_to_skill.errors import ProcessingError
 from video_to_skill.fast_models import Lesson, normalize_query
 from video_to_skill.utils import stable_hash
@@ -46,6 +49,20 @@ class FastStore:
 
     def write(self, kind: str, key: str, value: Any) -> None:
         self.workspace.write_json(self.path(kind, key), value)
+
+    def validate_artifact(self, path: Path, *, max_bytes: int) -> None:
+        with self.workspace._workspace_directory_descriptor(path.parent, create=False) as parent:
+            descriptor = secure_fs.open_file(
+                path.name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent
+            )
+            try:
+                metadata = os.fstat(descriptor)
+                if not stat.S_ISREG(metadata.st_mode) or not 0 < metadata.st_size <= max_bytes:
+                    raise ProcessingError(
+                        "Cached media must be a nonempty regular file within its size limit"
+                    )
+            finally:
+                os.close(descriptor)
 
     def lesson(self, lesson_id: str) -> Lesson:
         value = self.read("lessons", lesson_id)

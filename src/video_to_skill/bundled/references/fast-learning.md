@@ -12,6 +12,8 @@ Resolve the generator's `scripts/video-to-skill` launcher as described in `SKILL
 
 Choose the video first (see "Choose the source video" in `SKILL.md`): `"$V2S_ENGINE" search "QUERY"`, then `learn "QUERY" --url URL --json`.
 
+For Bilibili, use `search "QUERY" --source-platform bilibili --language zh`. The built-in adapter uses `httpx` for metadata and subtitles and the shared `yt-dlp` for `bilisearch8` and single-part downloads. Pass the chosen BV/AV identifier or short link to `learn --url`. Use `?p=N` to select one part. MCP exposes the same `source_platform` selector. Pass the same `--config` to CLI learning and frame commands when authentication is configured. Supply MCP configuration at server startup only. Request permission before using browser login state. Speech recognition requires an explicit `asr_provider`. Imported transcripts remain authoritative during refresh. Stop on HTTP 412/429 or API errors, retain completed evidence, and report the blocker without retrying.
+
 `recall` returns only ready operations. Check that a remembered operation matches the current application, version, operating system, and goal before using it.
 
 The `learn` response has one of two states:

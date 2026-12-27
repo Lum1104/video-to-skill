@@ -1,11 +1,10 @@
-"""End-to-end extraction pipeline with per-source stage recovery."""
-
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
+from threading import Event, Lock
 
 from video_to_skill.agentic import visual_retention_gaps
 from video_to_skill.analysis_depth import (
@@ -44,6 +43,7 @@ from video_to_skill.sources import (
 from video_to_skill.tool_runs import digest_value, opaque_input_set_id, tool_run_scope
 from video_to_skill.transcript import (
     captions_are_adequate,
+    explicit_asr_enabled,
     load_transcriber,
     transcribe,
 )
@@ -58,6 +58,37 @@ STAGE_REVISIONS = {
     ProcessingStage.VISUALS: 4,
     ProcessingStage.SEGMENT: 2,
 }
+
+
+class _SourceStopSignal:
+    def __init__(self) -> None:
+        self.event = Event()
+        self._lock = Lock()
+        self._futures: list[Future[None]] = []
+
+    def check(self) -> None:
+        if self.event.is_set():
+            raise CancelledError("Source acquisition stopped after a Bilibili source failure")
+
+    def register(self, future: Future[None], *, stop_on_error: bool) -> None:
+        with self._lock:
+            self._futures.append(future)
+        if stop_on_error:
+            future.add_done_callback(self._stop_on_failure)
+        if self.event.is_set():
+            future.cancel()
+
+    def _stop_on_failure(self, future: Future[None]) -> None:
+        if future.cancelled():
+            return
+        failure = future.exception()
+        if failure is None or isinstance(failure, CancelledError):
+            return
+        self.event.set()
+        with self._lock:
+            futures = tuple(self._futures)
+        for pending in futures:
+            pending.cancel()
 
 
 def default_workspace_path(inputs: list[str], settings: Settings) -> Path:
@@ -107,6 +138,10 @@ def _materialized_from_cache(
         return None
     if media is not None and not media.exists():
         return None
+    if source.platform == SourcePlatform.BILIBILI and any(
+        not path.is_file() or path.is_symlink() for path in captions
+    ):
+        raise ProcessingError("A retained Bilibili subtitle artifact is missing")
     captions = [path for path in captions if path.exists()]
     return MaterializedSource(
         source=source,
@@ -137,6 +172,19 @@ def _record_warning(
     )
 
 
+def _acquisition_key(source: SourceDescriptor, settings: Settings, need_media: bool) -> str:
+    payload = {
+        "revision": STAGE_REVISIONS[ProcessingStage.ACQUIRE],
+        "source": source_cache_identity(source),
+        "need_media": need_media,
+        "yt_dlp": settings.yt_dlp,
+    }
+    if source.platform == SourcePlatform.BILIBILI:
+        payload["backend"] = "bilibili-httpx-ytdlp-v1"
+        payload["language"] = settings.language
+    return stable_hash(payload)
+
+
 def _process_source(
     source: SourceDescriptor,
     workspace: Workspace,
@@ -144,27 +192,35 @@ def _process_source(
     registry: SourceRegistry,
     progress: ProgressCallback,
     analysis_depth: AnalysisDepthContract,
+    stop_signal: _SourceStopSignal | None = None,
 ) -> None:
+    if stop_signal is not None:
+        stop_signal.check()
     source_dir = workspace.source_directory(source.id)
-    if not source.captions and source.platform != SourcePlatform.LOCAL:
+    captions_unknown = (
+        source.platform == SourcePlatform.BILIBILI
+        and source.metadata.get("caption_status") == "uninspected"
+    )
+    if not source.captions and source.platform != SourcePlatform.LOCAL and not captions_unknown:
         if settings.asr_provider == "none":
             raise DependencyError(f"'{source.title}' has no platform captions and ASR is disabled")
+        if source.platform == SourcePlatform.BILIBILI and not explicit_asr_enabled(settings):
+            raise DependencyError("Bilibili ASR requires an explicitly configured asr_provider")
         load_transcriber(settings.asr_provider)
-    need_media = settings.visual_profile != "transcript" or not source.captions
-    acquire_key = stable_hash(
-        {
-            "revision": STAGE_REVISIONS[ProcessingStage.ACQUIRE],
-            "source": source_cache_identity(source),
-            "need_media": need_media,
-            "yt_dlp": settings.yt_dlp,
-        }
+    need_media = settings.visual_profile != "transcript" or (
+        bool(source.metadata.get("bilibili_requires_asr"))
+        if source.platform == SourcePlatform.BILIBILI
+        else not source.captions
     )
+    acquire_key = _acquisition_key(source, settings, need_media)
     materialized = None
     if workspace.stage_complete(source.id, ProcessingStage.ACQUIRE, acquire_key):
         materialized = _materialized_from_cache(workspace, source)
         if materialized is not None:
             workspace.record_tool_cache_hit(source.id, ProcessingStage.ACQUIRE, acquire_key)
     if materialized is None:
+        if stop_signal is not None:
+            stop_signal.check()
         progress(f"[{source.title}] acquiring source")
         workspace.start_stage(source.id, ProcessingStage.ACQUIRE, acquire_key)
         try:
@@ -175,6 +231,8 @@ def _process_source(
                 cache_key=acquire_key,
                 input_digests={"source": digest_value(source_cache_identity(source))},
             ):
+                if stop_signal is not None:
+                    stop_signal.check()
                 materialized = registry.materialize(
                     source,
                     source_dir,
@@ -188,6 +246,8 @@ def _process_source(
                 media_path=materialized.media_path,
                 caption_paths=materialized.caption_paths,
             )
+            acquire_key = _acquisition_key(source, settings, need_media)
+            workspace.update_source(source)
             workspace.complete_stage(source.id, ProcessingStage.ACQUIRE, acquire_key)
         except Exception as exc:
             workspace.fail_stage(source.id, ProcessingStage.ACQUIRE, acquire_key, str(exc))
@@ -198,15 +258,14 @@ def _process_source(
         and settings.asr_provider != "none"
         and not captions_are_adequate(materialized, settings)
     ):
+        if stop_signal is not None:
+            stop_signal.check()
+        if source.platform == SourcePlatform.BILIBILI and not explicit_asr_enabled(settings):
+            raise DependencyError("Bilibili ASR requires an explicitly configured asr_provider")
+        if source.platform == SourcePlatform.BILIBILI:
+            load_transcriber(settings.asr_provider)
         progress(f"[{source.title}] captions are inadequate; acquiring media for ASR")
-        acquire_key = stable_hash(
-            {
-                "revision": STAGE_REVISIONS[ProcessingStage.ACQUIRE],
-                "source": source_cache_identity(source),
-                "need_media": True,
-                "yt_dlp": settings.yt_dlp,
-            }
-        )
+        acquire_key = _acquisition_key(source, settings, True)
         workspace.start_stage(source.id, ProcessingStage.ACQUIRE, acquire_key)
         try:
             with tool_run_scope(
@@ -216,6 +275,8 @@ def _process_source(
                 cache_key=acquire_key,
                 input_digests={"source": digest_value(source_cache_identity(source))},
             ):
+                if stop_signal is not None:
+                    stop_signal.check()
                 materialized = registry.materialize(
                     source,
                     source_dir,
@@ -229,6 +290,8 @@ def _process_source(
                 media_path=materialized.media_path,
                 caption_paths=materialized.caption_paths,
             )
+            acquire_key = _acquisition_key(source, settings, True)
+            workspace.update_source(source)
             workspace.complete_stage(source.id, ProcessingStage.ACQUIRE, acquire_key)
         except Exception as exc:
             workspace.fail_stage(source.id, ProcessingStage.ACQUIRE, acquire_key, str(exc))
@@ -575,51 +638,71 @@ def _extract_sources_authenticated(
     if workspace.analysis_depth_contract() != analysis_depth:
         workspace.save_analysis_depth_contract(analysis_depth)
     failures: dict[str, str] = {}
-    with ThreadPoolExecutor(max_workers=min(settings.max_workers, len(sources))) as executor:
-        futures = {
-            executor.submit(
-                _process_source,
-                source,
-                workspace,
-                cookie_settings_for_worker(
-                    effective_source_settings(
-                        settings,
-                        analysis_depth,
-                        source_id=source.id,
+    stop_signal = _SourceStopSignal()
+    try:
+        with ThreadPoolExecutor(max_workers=min(settings.max_workers, len(sources))) as executor:
+            futures: dict[Future[None], SourceDescriptor] = {}
+            for source in sources:
+                if stop_signal.event.is_set():
+                    break
+                future = executor.submit(
+                    _process_source,
+                    source,
+                    workspace,
+                    cookie_settings_for_worker(
+                        effective_source_settings(
+                            settings,
+                            analysis_depth,
+                            source_id=source.id,
+                        ),
+                        source.id,
                     ),
-                    source.id,
-                ),
-                registry,
-                progress,
-                analysis_depth,
-            ): source
-            for source in sources
-        }
-        for future in as_completed(futures):
-            source = futures[future]
-            try:
-                future.result()
-            except (VideoToSkillError, OSError, ValueError) as exc:
-                failures[source.id] = str(exc)
-                _record_warning(
-                    workspace,
-                    code="source-processing-failed",
-                    message=f"'{source.title}' failed: {exc}",
-                    source_id=source.id,
-                    stage=ProcessingStage.COMPLETE,
-                    severity=WarningSeverity.ERROR,
+                    registry,
+                    progress,
+                    analysis_depth,
+                    stop_signal,
                 )
-            except Exception as exc:  # defensive boundary around optional backends
-                failures[source.id] = f"{type(exc).__name__}: {exc}"
-                _record_warning(
-                    workspace,
-                    code="unexpected-source-failure",
-                    message=f"'{source.title}' failed unexpectedly: {type(exc).__name__}: {exc}",
-                    source_id=source.id,
-                    stage=ProcessingStage.COMPLETE,
-                    severity=WarningSeverity.ERROR,
+                futures[future] = source
+                stop_signal.register(
+                    future, stop_on_error=source.platform == SourcePlatform.BILIBILI
                 )
-
+            for future in as_completed(futures):
+                source = futures[future]
+                try:
+                    future.result()
+                except CancelledError:
+                    continue
+                except (VideoToSkillError, OSError, ValueError) as exc:
+                    if source.platform == SourcePlatform.BILIBILI:
+                        workspace.set_job_state(JobState.FAILED, failed_sources=[source.id])
+                        raise
+                    failures[source.id] = str(exc)
+                    _record_warning(
+                        workspace,
+                        code="source-processing-failed",
+                        message=f"'{source.title}' failed: {exc}",
+                        source_id=source.id,
+                        stage=ProcessingStage.COMPLETE,
+                        severity=WarningSeverity.ERROR,
+                    )
+                except Exception as exc:  # defensive boundary around optional backends
+                    if source.platform == SourcePlatform.BILIBILI:
+                        workspace.set_job_state(JobState.FAILED, failed_sources=[source.id])
+                        raise
+                    failures[source.id] = f"{type(exc).__name__}: {exc}"
+                    _record_warning(
+                        workspace,
+                        code="unexpected-source-failure",
+                        message=f"'{source.title}' failed unexpectedly: {type(exc).__name__}: {exc}",
+                        source_id=source.id,
+                        stage=ProcessingStage.COMPLETE,
+                        severity=WarningSeverity.ERROR,
+                    )
+    finally:
+        workspace.upsert_sources(sources)
+        manifest = workspace.load_manifest()
+        manifest.sources = sources
+        workspace.save_manifest(manifest)
     successful = [
         source
         for source in sources

@@ -49,7 +49,9 @@ video-to-skill install
 
 ### 从视频或课程构建 Skill
 
-直接丢给它 YouTube 视频/播放列表、B 站视频/合集、其他 `yt-dlp` 支持的链接，或者本地视频/音频文件都行：
+可以提供 YouTube 视频或播放列表、Bilibili 视频或合集、其他 `yt-dlp` 支持的链接，或者本地视频和音频文件。
+
+执行 `pip install video-to-skill` 即可使用 Bilibili 功能。引擎在同一个 Python 环境中使用 `httpx` 解析链接、读取视频信息和下载字幕，使用与 YouTube 共用的 `yt-dlp` 搜索教程、下载指定分集的音频或视频。分集、合集、登录授权和语音识别配置详见 [Bilibili 使用指南](docs/bilibili.md)。
 
 | 工具 | 调用方式 |
 | --- | --- |
@@ -79,7 +81,7 @@ video-to-skill install
 
 ### 学习具体的软件操作
 
-描述需要使用的软件和具体操作，必要时注明软件版本与操作系统。助手会搜索具有公开字幕的 YouTube 教程，再通过宿主的原生工具启动 subagent，结合相关证据整理操作步骤，并保留时间戳和来源引用。
+描述需要使用的软件和具体操作，必要时注明软件版本与操作系统。助手可以搜索 YouTube 或 Bilibili 教程，再通过宿主的原生工具启动 subagent，结合相关证据整理操作步骤，并保留时间戳和来源引用。命令行使用 `--source-platform bilibili` 选择 Bilibili 搜索，也可以通过 `--url` 指定视频和分集。字幕不可用时，需要明确配置语音识别才能继续。
 
 直接调用已经安装的 Skill：
 

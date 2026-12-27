@@ -24,6 +24,10 @@ description: Use when unfamiliar software, a new tool, a confusing interface, an
    the user's language, naming the operation and explaining the extra agent usage. Continue
    without learning unless they explicitly agree. Then call `learn_operation` with the precise
    problem and the chosen video's `url`; authorization covers this operation's continuation.
+   For Bilibili discovery use `source_platform="bilibili"`. The built-in adapter resolves
+   BV/AV links and subtitles with `httpx`. The shared `yt-dlp` searches and downloads
+   individual parts. Use cookies only with authorization and ASR only with an explicit
+   setting. Stop on HTTP 412/429.
 4. For `actions-required`, use the host's native subagent tool to dispatch every action.
    Use its persona_hint and task_path. Have the worker read task.json, packet.json, and
    result-schema.json, organize the evidence, and write the complete result to result_path.

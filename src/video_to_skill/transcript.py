@@ -1,9 +1,8 @@
-"""Caption parsing, quality selection, and local ASR fallback."""
-
 from __future__ import annotations
 
 import html
 import importlib.util
+import io
 import os
 import re
 from abc import ABC, abstractmethod
@@ -11,10 +10,15 @@ from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
+import srt
+import webvtt
+from langcodes import Language, tag_is_valid
+
 from video_to_skill.config import Settings
 from video_to_skill.errors import DependencyError, ProcessingError
 from video_to_skill.models import (
     MaterializedSource,
+    SourceDescriptor,
     SourcePlatform,
     TranscriptOrigin,
     TranscriptSegment,
@@ -23,10 +27,6 @@ from video_to_skill.models import (
 from video_to_skill.tool_runs import digest_value, python_package_version, tracked_operation
 from video_to_skill.utils import run_command, stable_hash
 
-_TIMING_RE = re.compile(
-    r"(?P<start>\d{1,2}:\d{2}(?::\d{2})?[\.,]\d{3})\s+-->\s+"
-    r"(?P<end>\d{1,2}:\d{2}(?::\d{2})?[\.,]\d{3})"
-)
 _TAG_RE = re.compile(r"<[^>]+>")
 _ASS_TAG_RE = re.compile(r"\{\\[^}]+\}")
 
@@ -59,27 +59,39 @@ def parse_caption(
     source_id: str,
     language: str | None,
     origin: TranscriptOrigin,
+    duration: float | None = None,
 ) -> list[TranscriptSegment]:
-    """Parse SRT/WebVTT cues without trusting embedded markup."""
-
-    content = path.read_text(encoding="utf-8-sig", errors="replace")
-    lines = content.splitlines()
+    strict = duration is not None
+    try:
+        content = path.read_text(encoding="utf-8-sig", errors="strict" if strict else "replace")
+        if path.suffix.casefold() == ".srt":
+            captions = [
+                (caption.start.total_seconds(), caption.end.total_seconds(), caption.content)
+                for caption in srt.parse(content)
+            ]
+        elif path.suffix.casefold() == ".vtt":
+            captions = [
+                (
+                    caption.start_time.in_milliseconds() / 1000,
+                    caption.end_time.in_milliseconds() / 1000,
+                    caption.text,
+                )
+                for caption in webvtt.from_buffer(io.StringIO(content), strict=strict).captions
+            ]
+        else:
+            raise ProcessingError(f"Unsupported caption format: {path.suffix}")
+    except (srt.SRTParseError, webvtt.errors.WebVTTError, UnicodeDecodeError) as exc:
+        raise ProcessingError(f"Malformed caption file {path.name}: {exc}") from exc
     raw: list[TranscriptSegment] = []
-    index = 0
-    while index < len(lines):
-        match = _TIMING_RE.search(lines[index])
-        if not match:
-            index += 1
-            continue
-        start = parse_timestamp(match.group("start"))
-        end = parse_timestamp(match.group("end"))
-        index += 1
-        text_lines: list[str] = []
-        while index < len(lines) and lines[index].strip():
-            text_lines.append(lines[index])
-            index += 1
-        text = _clean_caption_text(text_lines)
-        if text and end >= start:
+    for start, end, content_text in captions:
+        if start < 0 or (strict and end <= start) or end < start:
+            raise ProcessingError("Caption timestamps must be nonnegative and increasing")
+        if duration is not None:
+            if start >= duration or end > duration + 5:
+                raise ProcessingError("Caption timestamps exceed video duration")
+            end = min(end, duration)
+        text = _clean_caption_text(content_text.splitlines())
+        if text:
             raw.append(
                 TranscriptSegment(
                     id=stable_hash(
@@ -99,7 +111,6 @@ def parse_caption(
                     origin=origin,
                 )
             )
-        index += 1
     return deduplicate_rolling_captions(raw)
 
 
@@ -173,6 +184,25 @@ def _origin_for_caption(materialized: MaterializedSource, language: str | None) 
     return TranscriptOrigin.MANUAL_CAPTION
 
 
+def explicit_asr_enabled(settings: Settings) -> bool:
+    return "asr_provider" in settings.model_fields_set and settings.asr_provider != "none"
+
+
+def _whisper_language_code(language: str | None) -> str | None:
+    if language is None or language == "auto":
+        return None
+    if not tag_is_valid(language):
+        raise ProcessingError(f"Bilibili ASR requires a recognized language code: {language!r}")
+    parsed = Language.get(language)
+    if parsed.language is None:
+        raise ProcessingError(f"Bilibili ASR requires a recognized language code: {language!r}")
+    from faster_whisper.tokenizer import _LANGUAGE_CODES
+
+    if parsed.language not in _LANGUAGE_CODES:
+        raise ProcessingError(f"Whisper does not support Bilibili transcript language {language!r}")
+    return str(parsed.language)
+
+
 def best_caption(
     materialized: MaterializedSource,
     preferred_language: str | None = None,
@@ -181,13 +211,33 @@ def best_caption(
     for path in materialized.caption_paths:
         if path.suffix.lower() not in {".vtt", ".srt"}:
             continue
-        language = _language_from_filename(path) or materialized.source.language
-        origin = _origin_for_caption(materialized, language)
+        track = next(
+            (track for track in materialized.source.captions if track.filename == path.name),
+            None,
+        )
+        language = (
+            track.language
+            if track is not None
+            else _language_from_filename(path) or materialized.source.language
+        )
+        if track is None:
+            origin = _origin_for_caption(materialized, language)
+        else:
+            origin = (
+                TranscriptOrigin.AUTO_CAPTION
+                if track.automatic
+                else TranscriptOrigin.MANUAL_CAPTION
+            )
         segments = parse_caption(
             path,
             source_id=materialized.source.id,
             language=language,
             origin=origin,
+            duration=(
+                materialized.source.duration
+                if materialized.source.platform == SourcePlatform.BILIBILI
+                else None
+            ),
         )
         score, warnings = caption_quality(segments, materialized.source.duration)
         manual_bonus = 0.10 if origin == TranscriptOrigin.MANUAL_CAPTION else 0
@@ -253,7 +303,7 @@ class FasterWhisperTranscriber(Transcriber):
                 "No usable captions were found and faster-whisper is not installed. "
                 "Install `video-to-skill[asr]` or configure another transcriber."
             )
-        from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+        from faster_whisper import WhisperModel
 
         model = WhisperModel(settings.asr_model, device="auto", compute_type="auto")
         detected_language = None if language in {None, "auto"} else language
@@ -473,6 +523,18 @@ def extract_audio(media_path: Path, destination: Path, settings: Settings) -> Pa
     return destination
 
 
+def prepare_asr_language(
+    source: SourceDescriptor, settings: Settings, backend: Transcriber
+) -> str | None:
+    language = source.language or settings.language
+    if source.platform == SourcePlatform.BILIBILI and backend.name in {
+        FasterWhisperTranscriber.name,
+        WhisperXTranscriber.name,
+    }:
+        return _whisper_language_code(language)
+    return language
+
+
 def transcribe(
     materialized: MaterializedSource,
     settings: Settings,
@@ -485,6 +547,13 @@ def transcribe(
     score, _ = caption_quality(captions, materialized.source.duration)
     if captions and score >= 0.25:
         return captions, caption_warnings
+    if materialized.source.platform == SourcePlatform.BILIBILI and not explicit_asr_enabled(
+        settings
+    ):
+        raise ProcessingError(
+            f"No adequate Bilibili subtitles for '{materialized.source.title}'. "
+            "Configure asr_provider explicitly to authorize local transcription."
+        )
     if settings.asr_provider == "none":
         raise ProcessingError(
             f"No adequate captions for '{materialized.source.title}' and ASR is disabled"
@@ -493,11 +562,15 @@ def transcribe(
         raise ProcessingError(
             f"No adequate captions or downloaded media for '{materialized.source.title}'"
         )
+    backend = transcriber
+    requested_language: str | None = materialized.source.language or settings.language
+    if materialized.source.platform == SourcePlatform.BILIBILI:
+        backend = backend or load_transcriber(settings.asr_provider)
+        requested_language = prepare_asr_language(materialized.source, settings, backend)
     audio_path = materialized.directory / "audio-16khz.wav"
     if not audio_path.exists():
         extract_audio(materialized.media_path, audio_path, settings)
-    backend = transcriber or load_transcriber(settings.asr_provider)
-    requested_language = materialized.source.language or settings.language
+    backend = backend or load_transcriber(settings.asr_provider)
     with tracked_operation(
         tool=backend.name,
         version=python_package_version(backend.name),

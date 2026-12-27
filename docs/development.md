@@ -394,7 +394,9 @@ uv run pytest --cov=video_to_skill
 uv run agentskills validate "$(pwd)"
 ```
 
-The normal suite uses recorded source metadata and synthetic media, never mutable live platform responses, private cookies, paid model APIs, or copyrighted media. Run live YouTube or Bilibili smoke tests separately with explicit credentials.
+The normal suite uses recorded source metadata and synthetic media. Run live YouTube or Bilibili smoke tests separately and use credentials only with explicit authorization. The [Bilibili checks](bilibili.md#验收门槛) cover offline validation and opt-in public API tests.
+
+Bilibili uses the engine's Python environment. `bilibili_metadata.py` validates links, collection pages, video parts, and subtitle access. `bilibili_backend.py` uses one `httpx.Client` per backend to fetch metadata and subtitle JSON, then writes SRT with `srt`. The shared `yt-dlp` handles `bilisearch8` and downloads one canonical `?p=N` URL with `--no-playlist`. FFmpeg merges streams and extracts frames from the local part. Keep cache identities tied to the part CID.
 
 ## Evaluation
 

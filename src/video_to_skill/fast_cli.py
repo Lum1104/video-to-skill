@@ -16,7 +16,7 @@ from video_to_skill.fast_models import OperationResult
 from video_to_skill.fast_output import capture_frame, markdown, render_hud, save_skill, show_hud
 from video_to_skill.fast_store import FastStore
 from video_to_skill.installation import SkillHost, host_skill_root
-from video_to_skill.tutorial_search import TutorialSearch
+from video_to_skill.tutorial_search import TutorialSearch, fast_settings
 from video_to_skill.utils import redact
 
 DEFAULT_CACHE = user_cache_path("video-to-skill") / "fast"
@@ -50,13 +50,18 @@ def register_fast_commands(app: typer.Typer) -> None:
     def search(
         query: str,
         cache: CacheOption = DEFAULT_CACHE,
-        language: str = "auto",
+        language: str | None = None,
         limit: Annotated[int, typer.Option(min=1, max=5)] = 3,
         refresh: bool = False,
+        source_platform: str = "youtube",
+        asr_provider: str | None = None,
+        config: Path | None = None,
     ) -> None:
         """Find relevant tutorials and inspect their actual captions before ranking them."""
-        searcher = TutorialSearch(FastStore(cache))
-        results, hit = searcher.search(query, language=language, limit=limit, refresh=refresh)
+        searcher = TutorialSearch(FastStore(cache), settings=fast_settings(config, asr_provider))
+        results, hit = searcher.search(
+            query, language=language, limit=limit, refresh=refresh, source_platform=source_platform
+        )
         typer.echo(
             json.dumps(
                 {
@@ -78,14 +83,15 @@ def register_fast_commands(app: typer.Typer) -> None:
         url: Annotated[str, typer.Option(help="The video the transcript belongs to.")],
         file: Annotated[Path, typer.Option(help="WebVTT or timestamped transcript text.")],
         cache: CacheOption = DEFAULT_CACHE,
-        language: str = "auto",
+        language: str | None = None,
+        config: Path | None = None,
     ) -> None:
-        """Import a transcript read in a browser when YouTube blocks caption downloads."""
+        """Import authorized timed captions for the selected video or episode."""
         if file.stat().st_size > 2 * 1024 * 1024:
             raise ProcessingError("Caption file exceeds 2 MiB")
-        tutorial, cues = TutorialSearch(FastStore(cache)).import_captions(
-            query, url, file.read_text(encoding="utf-8-sig"), language=language
-        )
+        tutorial, cues = TutorialSearch(
+            FastStore(cache), settings=fast_settings(config)
+        ).import_captions(query, url, file.read_text(encoding="utf-8-sig"), language=language)
         typer.echo(
             json.dumps({"video_id": tutorial.video_id, "url": tutorial.url, "cues": len(cues)})
         )
@@ -95,9 +101,12 @@ def register_fast_commands(app: typer.Typer) -> None:
     def learn(
         query: str,
         cache: CacheOption = DEFAULT_CACHE,
-        language: str = "auto",
+        language: str | None = None,
         url: str | None = None,
         refresh: bool = False,
+        source_platform: str = "youtube",
+        asr_provider: str | None = None,
+        config: Path | None = None,
         hud: bool = False,
         headless: bool = False,
         frames: Annotated[bool, typer.Option("--frames/--no-frames")] = True,
@@ -109,14 +118,20 @@ def register_fast_commands(app: typer.Typer) -> None:
     ) -> None:
         """Prepare a native subagent task or reuse a validated operation."""
         store = FastStore(cache)
-        learner = FastLearner(store)
-        lesson, hit = learner.learn(query, language=language, url=url, refresh=refresh)
+        learner = FastLearner(store, settings=fast_settings(config, asr_provider), config=config)
+        language = learner.search.resolve_language(language)
+        lesson, hit = learner.learn(
+            query, language=language, url=url, refresh=refresh, source_platform=source_platform
+        )
         output = learner.response(lesson, cache_hit=hit)
         if not lesson.ready:
             output["resume"] = {
                 "query": query,
                 "language": language,
                 "url": url,
+                "source_platform": lesson.tutorial.source_platform,
+                "asr_provider": asr_provider,
+                "config": str(config) if config else None,
                 "cache": str(store.root),
                 "hud": hud,
                 "headless": headless,
@@ -127,7 +142,7 @@ def register_fast_commands(app: typer.Typer) -> None:
             typer.echo(json.dumps(output, ensure_ascii=False, indent=2))
             return
         if hud:
-            path = render_hud(store, lesson, frames=frames)
+            path = render_hud(store, lesson, frames=frames, settings=learner.settings)
             output["hud"] = {"path": str(path), "opened": show_hud(path, headless=headless)}
         if save:
             path, status = save_skill(store, lesson, host_skill_root(save))
@@ -188,10 +203,13 @@ def register_fast_commands(app: typer.Typer) -> None:
         lesson_id: str,
         cue_id: Annotated[str, typer.Option("--cue-id")],
         cache: CacheOption = DEFAULT_CACHE,
+        config: Path | None = None,
     ) -> None:
         """Acquire a caption's video frame while the subagent authors the operation."""
         store = FastStore(cache)
-        path = capture_frame(store, store.lesson(lesson_id), cue_id=cue_id)
+        path = capture_frame(
+            store, store.lesson(lesson_id), cue_id=cue_id, settings=fast_settings(config)
+        )
         typer.echo(json.dumps({"path": str(path), "cue_id": cue_id}))
 
     @app.command("hud")
@@ -201,10 +219,13 @@ def register_fast_commands(app: typer.Typer) -> None:
         cache: CacheOption = DEFAULT_CACHE,
         headless: bool = False,
         frames: Annotated[bool, typer.Option("--frames/--no-frames")] = True,
+        config: Path | None = None,
     ) -> None:
         """Show a cached operation card with large text, highlighted keys and video frames."""
         store = FastStore(cache)
-        path = render_hud(store, store.current_lesson(lesson_id), frames=frames)
+        path = render_hud(
+            store, store.current_lesson(lesson_id), frames=frames, settings=fast_settings(config)
+        )
         typer.echo(json.dumps({"path": str(path), "opened": show_hud(path, headless=headless)}))
 
     @app.command("install-helper")
@@ -224,8 +245,14 @@ def register_fast_commands(app: typer.Typer) -> None:
 
     @app.command("mcp")
     @command_errors
-    def mcp(cache: CacheOption = DEFAULT_CACHE, skill_root: Path | None = None) -> None:
+    def mcp(
+        cache: CacheOption = DEFAULT_CACHE,
+        skill_root: Path | None = None,
+        config: Path | None = None,
+    ) -> None:
         """Serve tutorial search, learning, recall, frames and safe Skill installation over stdio."""
         from video_to_skill.fast_mcp import create_server
 
-        create_server(FastStore(cache), skill_root=skill_root).run(transport="stdio")
+        create_server(
+            FastStore(cache), skill_root=skill_root, settings=fast_settings(config), config=config
+        ).run(transport="stdio")

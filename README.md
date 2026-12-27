@@ -49,7 +49,9 @@ If you installed an earlier release with `npx skills add`, run `video-to-skill i
 
 ### Build a Skill from videos or courses
 
-Pass a YouTube URL/playlist, Bilibili video/series, other `yt-dlp`-supported URL, or local video/audio file:
+Pass a YouTube video or playlist, a Bilibili video or collection, another `yt-dlp`-supported URL, or a local video or audio file.
+
+Bilibili support comes with `pip install video-to-skill`. In the same Python environment, `httpx` resolves links and retrieves metadata and subtitles. The shared `yt-dlp` searches tutorials and downloads the selected part for audio or video processing. See the [Bilibili guide](docs/bilibili.md) for collections, login, and optional speech recognition.
 
 | Host | Command |
 | --- | --- |
@@ -79,7 +81,7 @@ No second tutor Skill is needed.
 
 ### Learn a software operation
 
-Describe the application and operation you need help with, including the version and operating system when relevant. Your agent searches YouTube tutorials with publicly accessible captions, then dispatches a native subagent to organize the relevant evidence into an operation with timestamped references.
+Describe the application and operation you need help with, including the version and operating system when relevant. Your agent searches YouTube or Bilibili tutorials, then dispatches a native subagent to organize the relevant evidence into an operation with timestamped references. Use `--source-platform bilibili` for Bilibili search or `--url` for a specific video part. Speech recognition requires explicit configuration when usable captions are unavailable.
 
 Invoke the installed Skill:
 
